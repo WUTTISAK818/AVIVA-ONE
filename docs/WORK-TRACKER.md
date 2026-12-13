@@ -4059,3 +4059,19 @@ SELECT house_number, status, contract_value, transfer_date FROM revenue_recognit
 | M12 | วันโอนแปลง 31 (10 พ.ย.) และแปลง 16 (13 พ.ย.) เป็นวันที่กดเปลี่ยนสถานะย้อนหลัง ไม่ใช่วันโอนจริง (`crm/page.tsx` ใส่ `transfer_date = today` เมื่อเปลี่ยนเป็น Closed Deal) | **Pom** ยืนยันวันโอนจริงจากเอกสาร (วันนัดโอนที่บันทึกไว้ 8 เม.ย. / 26 มิ.ย. 69) | `transfer_date` ตรงเอกสาร | 🚫 รอ Pom |
 | M13 | ป้องกันซ้ำ: เปลี่ยนสถานะย้อนหลังแล้วระบบใส่ "วันนี้" ให้เอง (วันจอง/สัญญา/กู้ผ่าน/โอน) → เสนอให้ถามวันที่จริงทุกครั้งที่เปลี่ยนสถานะ ถ้าวันนั้นยังว่าง | ONE เสนอ → **Pom** อนุมัติ (🟡 เปลี่ยน flow) | build ผ่าน + คู่มือ CRM อัปเดต | 🚫 รอ Pom อนุมัติ |
 | M14 | รายงานฝ่ายขาย พ.ย. อัปเดตตามคำตอบฟ้า + การแก้ข้อมูล | ONE | เอกสาร Drive + แถว `monthly_department_reports` (sales) มีข้อความ "ยอดโอนเดือน พ.ย. จะเป็น 0 ราย" | ✔️ 9 ธ.ค. |
+
+**รอบตรวจประจำวัน 9–13 ธ.ค.:** ไม่มี commit จากคนอื่น · production READY `dpl_BKT3XT2cDjFPLjxxokjDg1NGW13X` (`004a932`) · Sheet ไม่ถูกแก้ · ข้อเสนอแนะรอทำ 0 · cron ยิงทุกวัน · Security advisors เท่าเดิม · LINE ธ.ค. 101 ข้อความ (คาดทั้งเดือน ~250)
+
+## 🏛️ ชุดงานที่ #118 — ประเมินทั้งแอปแบบคณะกรรมการใหญ่ (Pom สั่ง 12 ธ.ค. · "ต่อ" 13 ธ.ค. 69)
+รายงานเต็ม: `docs/REVIEW-FULLAPP-2569-12.md` · คะแนนรวม **5.7/10** (ส่วนที่ใช้ทุกวัน 7.8 · ส่วนที่ยังไม่มีคนใช้ 4.3) · **ยังไม่แก้อะไร รอ Pom อนุมัติ**
+
+| # | งาน | เจ้าของ | เกณฑ์เสร็จ / วิธีตรวจ | สถานะ |
+|---|---|---|---|---|
+| R0 | เขียนรายงานประเมินทั้งแอป | ONE | ไฟล์ `docs/REVIEW-FULLAPP-2569-12.md` มีคะแนน 15 โมดูล + 11 หมวด + P1/P2/P3 | ✔️ 13 ธ.ค. |
+| P1-1 | ลบ/ปิด API เปิดสาธารณะที่ใช้ service role (`admin/cleanup-plot-a5` · `admin/reset-interested-direct` · `apply-migrations-mobile` · `test-data` · `dev-review/*`) + ตรวจล็อกอินใน `tasks` · `activity` · `messages` · `announcements` | ONE (รออนุมัติ) | build ผ่าน · เปิด `/api/test-data` แบบไม่ล็อกอินได้ 401/404 | 🆕 รอ Pom อนุมัติ (ด่วน) |
+| P1-2 | สร้างกุญแจ Anthropic + LINE ใหม่ → env Vercel → ลบจาก `app_settings` → จำกัดสิทธิ์อ่าน | Pom/Vee สร้างกุญแจ · ONE แก้โค้ด/สิทธิ์ | `select key from app_settings where key in ('ANTHROPIC_API_KEY','line_channel_access_token')` = 0 แถว · LINE/AI ยังทำงาน | 🆕 รอ Pom |
+| P1-3 | RLS ใหม่ 9 ตาราง (`customer_installments` · `finance_transactions` · `contractor_installments` · `revenue_recognition` · `loan_applications` · `houses` · `work_report_items` · `work_report_attachments` · `line_conversations`) | ONE (รออนุมัติ) | `pg_policies` ไม่มี USING(true) สำหรับเขียนบน 9 ตารางนี้ | 🆕 รอ Pom อนุมัติ |
+| P1-4 | ออกใบเสร็จ 57 งวดที่รับเงินแล้ว + ตั้งยอด 14 งวด 0 บาท + วันครบกำหนด 25 งวด | Pom / พี่อ้อน | `customer_installments` paid ที่ `receipt_id is null` = 0 | 🆕 รอ Pom |
+| P1-5 | ราคางวดผู้รับเหมา 139 งวด | Pom เลือกวิธีคิด | `contractor_installments` amount = 0 เหลือ 0 | 🚫 รอ Pom (ค้างตั้งแต่ มิ.ย.) |
+| P1-6 | เปิด Leaked Password Protection | Pom | advisor `auth_leaked_password_protection` หายไป | 🚫 รอ Pom |
+| P2/P3 | 8 + 4 ข้อตามรายงาน | ตามรายงาน | ตามรายงาน | 🆕 รอ Pom จัดลำดับ |

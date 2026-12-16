@@ -2,6 +2,7 @@
 // แถบขั้นตอนงาน "รับจอง" บนการ์ดลูกค้า — พนักงานไม่ต้องจำ workflow เอง
 // เห็นทันทีว่าอยู่ขั้นไหน ใครต้องทำอะไรต่อ และมีปุ่มของขั้นที่ตัวเองทำได้อยู่ตรงนั้นเลย
 import { useCallback, useEffect, useState } from "react";
+import { compressImage } from "@/lib/image-compress";
 import clsx from "clsx";
 import Link from "next/link";
 import { CheckCircle2, Circle, Loader2, Paperclip, Printer, CalendarPlus, ExternalLink, Clock } from "lucide-react";
@@ -70,6 +71,7 @@ export default function BookingFlowCard({
   const uploadSlip = async (file: File) => {
     const bad = checkUploadFile(file);
     if (bad) { setErr(bad); return; }
+    file = await compressImage(file); // ย่อรูปก่อนอัป (PDF ปล่อยผ่าน)
     setBusy("แนบสลิป"); setErr("");
     const ext = file.name.split(".").pop() ?? "jpg";
     const path = `entity-docs/lead/${leadId}/deposit-${Date.now()}.${ext}`;

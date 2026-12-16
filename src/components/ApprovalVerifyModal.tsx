@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { compressImage } from "@/lib/image-compress";
 import Link from "next/link";
 import { X, CheckCircle, XCircle, AlertTriangle, ExternalLink, Loader2, ShieldCheck, Paperclip, FileText } from "lucide-react";
 import clsx from "clsx";
@@ -69,6 +70,7 @@ export default function ApprovalVerifyModal({
     const bad = checkUploadFile(file);
     if (bad) { setUploadErr(bad); return; }
     setUploading(true); setUploadErr("");
+    file = await compressImage(file); // ย่อรูปก่อนอัป (PDF ปล่อยผ่าน)
     const ext = file.name.split(".").pop() ?? "jpg";
     const path = `entity-docs/approval_log/${logId}/${Date.now()}.${ext}`;
     const { error } = await supabase.storage.from("document-attachments").upload(path, file, { upsert: true });

@@ -1,10 +1,12 @@
 // บีบอัด/ย่อรูปฝั่ง client ก่อนอัปโหลด — ลดขนาดไฟล์จากกล้องมือถือ (มัก 3–8 MB)
 // ให้เหลือ ~ไม่กี่ร้อย KB เพื่ออัปเร็วขึ้นมากตอนใช้งานหน้างาน (TC-02)
 // ปลอดภัย: ถ้าไม่ใช่รูป / บีบไม่ได้ / บีบแล้วไม่เล็กลง → คืนไฟล์เดิม ไม่บล็อกการอัปโหลด
-export async function compressImage(file: File, maxDim = 1600, quality = 0.72): Promise<File> {
+// ค่าเริ่มต้นปรับ 16 ธ.ค. 2569: 1280px / 0.7 / ข้ามไฟล์ <250KB — พื้นที่ Supabase ฟรีเต็ม 1 GB
+// (รูปรายงานงาน ~900 รูป/เดือน) อ่านใบเสร็จ/เอกสารยังชัดที่ 1280px
+export async function compressImage(file: File, maxDim = 1280, quality = 0.7): Promise<File> {
   if (typeof document === "undefined") return file;
   if (!file.type.startsWith("image/") || file.type === "image/gif") return file; // PDF/ไฟล์อื่น/GIF ปล่อยผ่าน
-  if (file.size < 400 * 1024) return file; // เล็กอยู่แล้ว ไม่ต้องบีบ
+  if (file.size < 250 * 1024) return file; // เล็กอยู่แล้ว ไม่ต้องบีบ
   try {
     // imageOrientation: respect EXIF กันรูปจากมือถือหมุนผิดด้าน
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });

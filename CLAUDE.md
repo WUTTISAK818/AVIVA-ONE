@@ -306,3 +306,14 @@ SELECT id, title, detail, submitter, submitter_dept,
 FROM app_suggestions WHERE status = 'approved' ORDER BY reviewed_at;
 ```
 **ค่าสถานะ:** `pending` → `approved` → `done` (หรือ `rejected`)
+
+---
+
+# บันทึกส่งต่องานกลาง (PERMANENT — Pom สั่ง 17 ธ.ค. 2569)
+
+**ไฟล์:** OneDrive ของ Pom → `PoM/เอกสาร/Claude/Projects/Vee ผู้จัดการโครงการ AVIVA PRIVATE/00_บันทึกส่งต่องาน_AVIVA-Private.md`
+(อ่านด้วยเครื่องมือ Microsoft 365: `sharepoint_search` คำว่า "บันทึกส่งต่องาน" → `read_resource` ตาม uri ที่ได้)
+
+- **อ่านไฟล์นี้ก่อนเริ่มงานทุก session** — เป็นไฟล์สถานะกลางที่ใช้ร่วมกัน 3 ฝั่ง: ห้อง 05 งานบริหาร (ลีออน) · ห้อง 06 AVIVA ONE (ลีออน) · วี (โปรเจกต์ Claude "Vee ผู้จัดการโครงการ AVIVA PRIVATE")
+- **เขียนอัปเดตต่อท้ายเมื่อ Pom สั่ง "ส่งงานให้ลีออน"** (หรือ "ส่งงานให้วี" / "แจ้งเพื่อทราบ") — รูปแบบ: วันที่เวลา · ฝั่งไหน · ทำอะไร · ไฟล์ล่าสุด · อะไรค้าง
+- อ่านซ้ำก่อนเขียน · **ห้ามลบหรือแก้ข้อความของฝั่งอื่น** · ไฟล์นี้เก็บแค่สถานะ ส่วน `docs/WORK-TRACKER.md` ยังเป็นแหล่งความจริงของงานโค้ดเหมือนเดิม

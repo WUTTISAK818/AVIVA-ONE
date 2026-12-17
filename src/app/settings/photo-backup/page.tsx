@@ -62,6 +62,18 @@ export default function PhotoBackupPage() {
       const plot = plotCode(r.caption) ?? NO_CODE;
       list.push({ id: r.id, ...loc, plot, date, caption: r.caption ?? "", fileName: `${date}_${base}` });
     }
+    // รูป rpt-* ที่อยู่ใน storage แต่ไม่ได้ผูกกับรายงาน (หน้าย่อรูปจะแตะด้วย) → สำรองเข้า "ไม่มีรหัส"
+    const known = new Set(list.filter(i => i.bucket === "document-attachments").map(i => i.path));
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await supabase.storage.from("document-attachments").list("", { limit: 1000, offset, sortBy: { column: "name", order: "asc" } });
+      if (error) { setMsg(`โหลดรายการไฟล์ไม่สำเร็จ: ${error.message}`); return; }
+      for (const o of data ?? []) {
+        if (!o.name.startsWith("rpt-") || known.has(o.name)) continue;
+        const date = (o.created_at ?? "").slice(0, 10) || "ไม่ทราบวันที่";
+        list.push({ id: `orphan:${o.name}`, bucket: "document-attachments", path: o.name, plot: NO_CODE, date, caption: "(ไม่ได้ผูกกับรายงาน)", fileName: `${date}_${o.name}` });
+      }
+      if (!data || data.length < 1000) break;
+    }
     const counts = new Map<string, number>();
     list.forEach(i => counts.set(i.plot, (counts.get(i.plot) ?? 0) + 1));
     setByPlot([...counts.entries()].sort((a, b) => b[1] - a[1]));

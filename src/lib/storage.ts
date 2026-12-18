@@ -54,6 +54,30 @@ export async function toSignedUrl(
   return stored;
 }
 
+// ลบไฟล์จริงใน Supabase storage จาก file_url ที่เก็บไว้ (public/sign URL) — best-effort ไม่ throw
+// ป้องกัน "ไฟล์ค้าง" (orphan): เดิมหลายจุดลบแถวข้อมูลที่ผูกกับรูป/เอกสาร แต่ไม่ได้ลบไฟล์จริง
+// ทำให้พื้นที่ storage ไม่ลดลง · รองรับหลาย bucket ในครั้งเดียว · ลิงก์ภายนอก (ไม่ใช่ storage) จะถูกข้าม
+export async function removeStorageByUrls(urls: (string | null | undefined)[]): Promise<number> {
+  const byBucket = new Map<string, string[]>();
+  for (const stored of urls) {
+    if (!stored) continue;
+    const m = stored.match(/\/storage\/v1\/object\/(?:public\/|sign\/)?([^/?]+)\/(.+?)(?:\?|$)/);
+    if (!m) continue; // ไม่ใช่ supabase storage URL (เช่นลิงก์ Google Drive) — ข้าม
+    const bucket = m[1];
+    const path = decodeURIComponent(m[2]);
+    if (!byBucket.has(bucket)) byBucket.set(bucket, []);
+    byBucket.get(bucket)!.push(path);
+  }
+  let removed = 0;
+  for (const [bucket, paths] of byBucket) {
+    try {
+      const { data, error } = await supabase.storage.from(bucket).remove(paths);
+      if (!error && data) removed += data.length;
+    } catch { /* best-effort — อย่าให้การลบไฟล์พลาดไปขวางการลบแถวข้อมูล */ }
+  }
+  return removed;
+}
+
 // Batch: เซ็นหลาย URL ในคำขอเดียวต่อ bucket (createSignedUrls) — เชื่อถือได้กว่าเรียก toSignedUrl ทีละรูป
 // จำนวนมากพร้อมกัน (กันบางคำขอพลาดแล้ว fallback เป็น public URL ทำให้รูปแตกบน private bucket)
 export async function toSignedUrls(

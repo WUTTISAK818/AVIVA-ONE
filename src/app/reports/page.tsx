@@ -1,10 +1,10 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { ClipboardList, Plus, X, Camera, Send, Clock, CheckCircle, AlertTriangle, ChevronDown, ChevronUp, MapPin, Wifi, WifiOff, RefreshCw, Sparkles } from "lucide-react";
+import { ClipboardList, Plus, X, Camera, Send, Clock, CheckCircle, AlertTriangle, ChevronDown, ChevronUp, MapPin, Wifi, WifiOff, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { useCurrentUser } from "@/lib/user-context";
 import { supabase } from "@/lib/supabase";
-import { toSignedUrl, toSignedUrls } from "@/lib/storage";
+import { toSignedUrl, toSignedUrls, removeStorageByUrls } from "@/lib/storage";
 import { compressImage } from "@/lib/image-compress";
 import { createNotification } from "@/lib/notify";
 import { saveDraftLocally, loadDraftLocally, clearDraftLocally, isOnline, useOnlineStatus } from "@/lib/offline-sync";
@@ -384,6 +384,17 @@ export default function ReportsPage() {
       const { data } = await supabase.from("work_report_attachments").insert(att).select().single();
       if (data) { const d = data as WAttachment; d.signed = (await toSignedUrl(d.file_url)) ?? undefined; setAttachments(prev => [...prev, d]); }
     }
+  }
+
+  // ลบรูปออกจากรายงาน — ลบทั้งแถวอ้างอิง (DB) และไฟล์จริงใน storage กันไฟล์ค้างกินพื้นที่
+  // ลบได้เฉพาะตอนรายงานยังแก้ไขได้ (ไม่ถูกล็อก) ตามสิทธิ์เดียวกับการเพิ่มรูป
+  async function deleteAttachment(idx: number) {
+    if (formLocked) return;
+    const att = attachments[idx];
+    if (!confirm("ลบรูปนี้? ลบแล้วกู้คืนไม่ได้")) return;
+    if (att.id) await supabase.from("work_report_attachments").delete().eq("id", att.id);
+    await removeStorageByUrls([att.file_url]);
+    setAttachments(prev => prev.filter((_, i) => i !== idx));
   }
 
   async function uploadPhotosMulti(files: File[]) {
@@ -857,6 +868,12 @@ export default function ReportsPage() {
                       onBlur={() => saveCaption(idx)}
                       placeholder="คำบรรยายรูปนี้ (รูปอะไร / ที่ไหน)"
                       className="flex-1 bg-aviva-bg border border-aviva-gold/20 rounded-xl px-3 py-2 text-xs text-aviva-text focus:outline-none focus:border-aviva-gold/50 placeholder:text-aviva-secondary/30" />
+                  )}
+                  {!formLocked && (
+                    <button onClick={() => deleteAttachment(idx)} title="ลบรูปนี้"
+                      className="flex-shrink-0 text-aviva-secondary/30 hover:text-red-400 transition-colors pt-2">
+                      <Trash2 size={14} />
+                    </button>
                   )}
                 </div>
               ))}

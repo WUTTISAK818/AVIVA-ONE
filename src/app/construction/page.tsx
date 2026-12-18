@@ -24,7 +24,7 @@ import AttachDocButton from "@/components/AttachDocButton";
 import { renderDocShell, renderItemsTable, esc, type DocTemplate } from "@/lib/doc-templates";
 import SignedImg from "@/components/SignedImg";
 import { PhotoGallery } from "@/components/PhotoGallery";
-import { toSignedUrl } from "@/lib/storage";
+import { toSignedUrl, removeStorageByUrls } from "@/lib/storage";
 import WorkflowTimeline from "@/components/WorkflowTimeline";
 import { logWorkflowEvent, createWorkQueue, closeWorkQueue, notifyPush, notifyContractor } from "@/lib/workflow-events";
 import { nudgeApproval, waitDaysFrom } from "@/lib/nudge";
@@ -1046,7 +1046,10 @@ export default function ConstructionPage() {
   };
 
   const removeTask = async (taskId: string) => {
+    const t = instTasks.find(x => x.id === taskId);
     await supabase.from("installment_tasks").delete().eq("id", taskId);
+    // ลบรูปงานจริงใน storage ด้วย กันไฟล์ค้างกินพื้นที่ (เดิมลบแค่แถว task รูปยังอยู่)
+    if (t) await removeStorageByUrls([...(t.photo_urls ?? []), t.photo_url]);
     setInstTasks(prev => prev.filter(t => t.id !== taskId));
   };
 

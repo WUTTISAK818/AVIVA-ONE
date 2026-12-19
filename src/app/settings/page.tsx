@@ -197,6 +197,11 @@ export default function SettingsPage() {
               <div className="flex-1"><p className="text-sm text-aviva-text">ลบรูปแปลงที่โอนแล้ว</p><p className="text-xs text-aviva-secondary">ลบรูปรายงานของแปลงที่โอนแล้ว (ต้องสำรองครบก่อน)</p></div>
               <ChevronRight size={16} className="text-aviva-secondary/50" />
             </Link>
+            <Link href="/settings/remove-old-photos" className="flex items-center gap-3 px-4 py-3 hover:bg-aviva-gold/5 transition-all border-t border-aviva-gold/10">
+              <div className="w-8 h-8 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center"><ImageDown size={14} className="text-amber-400" /></div>
+              <div className="flex-1"><p className="text-sm text-aviva-text">ย้ายรูปเก่าเกิน 3 เดือนไป OneDrive</p><p className="text-xs text-aviva-secondary">ลบรูปรายงานเก่าออกจากแอป ต้นฉบับอยู่ใน OneDrive เรียกคืนได้</p></div>
+              <ChevronRight size={16} className="text-aviva-secondary/50" />
+            </Link>
             <Link href="/settings/restore-plot-photos" className="flex items-center gap-3 px-4 py-3 hover:bg-aviva-gold/5 transition-all border-t border-aviva-gold/10">
               <div className="w-8 h-8 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center"><HardDriveUpload size={14} className="text-emerald-400" /></div>
               <div className="flex-1"><p className="text-sm text-aviva-text">เรียกคืนรูปแปลงจาก OneDrive</p><p className="text-xs text-aviva-secondary">นำรูปของแปลงที่ย้ายออกไปแล้วกลับเข้าแอป ผูกกับรายงานเดิม</p></div>

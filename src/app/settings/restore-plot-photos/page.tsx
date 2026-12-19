@@ -1,8 +1,9 @@
 "use client";
 // เรียกคืนรูปรายงานรายแปลงจากไฟล์สำรองใน OneDrive — Pom สั่ง 19 ธ.ค. 2569 ("ย้ายไป OneDrive แล้วมีปุ่มเรียกคืน")
 // อ่านไฟล์จากโฟลเดอร์ "AVIVA ONE รูปรายแปลง" (ที่หน้า "สำรองรูปรายงาน" สร้างไว้) ด้วยสิทธิ์อ่านอย่างเดียว
+// หรือเลือกไฟล์ของแปลงเดียว (รายการรูป.csv + รูป) ทีละชุดก็ได้ ไม่ต้องเลือกโฟลเดอร์ — 19 ธ.ค. 2569
 // อัปไฟล์กลับเข้า storage ที่ path เดิมตาม รายการรูป.csv (ไม่เขียนทับไฟล์ที่มีอยู่) แล้วผูกกลับเข้ารายงานเดิมผ่าน API
-import { useState } from "react";
+import { useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { ChevronLeft, HardDriveUpload, CheckCircle2 } from "lucide-react";
 import GlassCard from "@/components/GlassCard";
@@ -48,6 +49,8 @@ export default function RestorePlotPhotosPage() {
   const [already, setAlready] = useState(0);
   const [fails, setFails] = useState<string[]>([]);
   const [finished, setFinished] = useState(false);
+  // โหมดเลือกไฟล์: เก็บไฟล์ที่เลือกสะสมไว้ (เลือกหลายรอบได้) ใช้ชื่อไฟล์เป็นกุญแจ
+  const [picked, setPicked] = useState<Map<string, File>>(new Map());
 
   async function pickFolder() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -69,14 +72,37 @@ export default function RestorePlotPhotosPage() {
     setTop(t); setPlots(list); setMsg(list.length ? "" : "ไม่พบโฟลเดอร์แปลงที่มีไฟล์ รายการรูป.csv");
   }
 
+  function csvRows(text: string): CsvRow[] {
+    return parseCsv(text).slice(1).filter(r => r.length >= 6)
+      .map(r => ({ plot: r[0], date: r[1], fileName: r[2], caption: r[4], path: r[5] }));
+  }
+
+  async function pickFiles(e: ChangeEvent<HTMLInputElement>) {
+    const list = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (!list.length) return;
+    const next = new Map(picked);
+    let csv: CsvRow[] | null = null;
+    for (const f of list) {
+      if (f.name === "รายการรูป.csv") csv = csvRows(await f.text());
+      else next.set(f.name, f);
+    }
+    if (csv) {
+      const plots = Array.from(new Set(csv.map(r => r.plot)));
+      if (plots.length !== 1) { setMsg("ไฟล์ รายการรูป.csv ต้องเป็นของแปลงเดียว"); return; }
+      setPlot(plots[0]); setRows(csv); setFinished(false); setFails([]); setDone(0); setLinked(0); setAlready(0);
+    }
+    setPicked(next); setMsg("");
+  }
+
+  const fileMode = !top;
+  const missing = fileMode ? rows.filter(r => !picked.has(r.fileName)).length : 0;
+
   async function choosePlot(p: string) {
     setPlot(p); setRows([]); setFinished(false); setFails([]); setDone(0); setLinked(0); setAlready(0);
     const dir = await top.getDirectoryHandle(p);
     const text = await (await (await dir.getFileHandle("รายการรูป.csv")).getFile()).text();
-    const all = parseCsv(text);
-    const body = all.slice(1).filter(r => r.length >= 6);
-    const out: CsvRow[] = body.map(r => ({ plot: r[0], date: r[1], fileName: r[2], caption: r[4], path: r[5] }));
-    setRows(out);
+    setRows(csvRows(text));
   }
 
   async function token() {
@@ -87,7 +113,7 @@ export default function RestorePlotPhotosPage() {
   async function restore() {
     if (!confirm(`เรียกคืนรูปแปลง ${plot} จำนวน ${rows.length} รูปกลับเข้าแอป?\nพื้นที่เก็บไฟล์ในแอปจะเพิ่มขึ้นตามขนาดรูป`)) return;
     setRunning(true); setFinished(false); setFails([]); setDone(0); setLinked(0); setAlready(0);
-    const dir = await top.getDirectoryHandle(plot);
+    const dir = top ? await top.getDirectoryHandle(plot) : null;
     const sub = new Map<string, unknown>();
     const fl: string[] = [];
     const toLink: { path: string; caption: string }[] = [];
@@ -97,12 +123,19 @@ export default function RestorePlotPhotosPage() {
       if (!r.path.startsWith(prefix)) throw new Error("ไม่ใช่ไฟล์ใน document-attachments");
       const path = r.path.slice(prefix.length);
       if (!path.startsWith("rpt-") || path.includes("/")) throw new Error("ไม่ใช่รูปรายงาน");
-      let d = dir;
-      if (plot === NO_CODE) {
-        if (!sub.has(r.date)) sub.set(r.date, await dir.getDirectoryHandle(r.date));
-        d = sub.get(r.date);
+      let file: File;
+      if (dir) {
+        let d = dir;
+        if (plot === NO_CODE) {
+          if (!sub.has(r.date)) sub.set(r.date, await dir.getDirectoryHandle(r.date));
+          d = sub.get(r.date);
+        }
+        file = await (await d.getFileHandle(r.fileName)).getFile();
+      } else {
+        const f = picked.get(r.fileName);
+        if (!f) throw new Error("ยังไม่ได้เลือกไฟล์นี้");
+        file = f;
       }
-      const file: File = await (await d.getFileHandle(r.fileName)).getFile();
       if (file.size === 0) throw new Error("ไฟล์สำรองว่าง (0 ไบต์)");
       const { error } = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false, contentType: file.type || "image/jpeg" });
       // มีไฟล์อยู่แล้ว = ไม่ต้องอัปซ้ำ (ไม่เขียนทับ) ไปผูกรายงานต่อได้เลย
@@ -152,7 +185,14 @@ export default function RestorePlotPhotosPage() {
           <p className="text-sm text-aviva-text">นำรูปรายงานของแปลงที่ย้ายออกไปแล้วกลับเข้าแอป ผูกกับรายงานวันเดิม</p>
           <p className="text-xs text-aviva-secondary">ใช้ Chrome หรือ Edge บนคอมที่มี OneDrive · เลือกโฟลเดอร์ &quot;{TOP_NAME}&quot; · ไม่ลบหรือเขียนทับไฟล์ใด ๆ</p>
         </GlassCard>
-        {!top && <button onClick={pickFolder} className="w-full py-3 rounded-xl bg-aviva-gold text-black font-semibold">เลือกโฟลเดอร์สำรอง</button>}
+        {!top && !plot && <button onClick={pickFolder} className="w-full py-3 rounded-xl bg-aviva-gold text-black font-semibold">เลือกโฟลเดอร์สำรอง</button>}
+        {!top && (
+          <GlassCard className="p-4 space-y-2">
+            <p className="text-sm text-aviva-text">หรือเลือกไฟล์ของแปลงเดียว: ไฟล์ รายการรูป.csv กับรูปในโฟลเดอร์แปลงนั้น (เลือกทีละหลายรอบได้)</p>
+            <input type="file" multiple accept=".csv,image/*" aria-label="เลือกไฟล์สำรองของแปลง" onChange={pickFiles} className="block w-full text-xs text-aviva-secondary" />
+            {plot && <p className="text-xs text-aviva-secondary">เลือกรูปแล้ว {rows.length - missing}/{rows.length}</p>}
+          </GlassCard>
+        )}
         {top && !plot && (
           <GlassCard className="p-4 space-y-2">
             <p className="text-sm text-aviva-text">เลือกแปลงที่จะเรียกคืน</p>
@@ -164,7 +204,7 @@ export default function RestorePlotPhotosPage() {
         {plot && (
           <GlassCard className="p-4 space-y-3">
             <p className="text-sm text-aviva-text">แปลง {plot} · ในไฟล์สำรองมี {rows.length} รูป</p>
-            {!running && !finished && rows.length > 0 && (
+            {!running && !finished && rows.length > 0 && missing === 0 && (
               <button onClick={restore} className="w-full py-3 rounded-xl bg-emerald-500 text-white font-semibold">เรียกคืนรูปแปลง {plot}</button>
             )}
             {(running || finished) && <p className="text-xs text-aviva-secondary">อัปโหลดแล้ว {done}/{rows.length} · ผูกกลับรายงาน {linked} · มีอยู่แล้ว {already}</p>}
@@ -175,7 +215,7 @@ export default function RestorePlotPhotosPage() {
                 {fails.slice(0, 20).map(f => <p key={f} className="break-all">{f}</p>)}
               </div>
             )}
-            {!running && <button onClick={() => { setPlot(""); setRows([]); setFinished(false); }} className="w-full py-2 text-xs text-aviva-secondary">เลือกแปลงอื่น</button>}
+            {!running && <button onClick={() => { setPlot(""); setRows([]); setFinished(false); setPicked(new Map()); }} className="w-full py-2 text-xs text-aviva-secondary">เลือกแปลงอื่น</button>}
           </GlassCard>
         )}
         {msg && <p className="text-sm text-amber-400">{msg}</p>}

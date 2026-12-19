@@ -1,0 +1,85 @@
+"use client";
+// ย้ายรูปรายงานที่เก่ากว่า 3 เดือนออกจากแอป (ต้นฉบับอยู่ใน OneDrive) — Pom สั่ง 19 ธ.ค. 2569
+// กลุ่มที่ทำได้ถูกจำกัดฝั่ง server (ALLOWED_GROUPS) ตามผลตรวจไฟล์สำรอง · เรียกคืนได้ที่หน้า "เรียกคืนรูปแปลงจาก OneDrive"
+import { useState } from "react";
+import Link from "next/link";
+import { ChevronLeft, Archive, AlertTriangle } from "lucide-react";
+import GlassCard from "@/components/GlassCard";
+import { supabase } from "@/lib/supabase";
+import { useCurrentUser } from "@/lib/user-context";
+
+const API = "/api/admin/remove-old-photos";
+type Row = { group: string; photos: number };
+
+export default function RemoveOldPhotosPage() {
+  const user = useCurrentUser();
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState("");
+  const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
+
+  async function token() {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token ?? "";
+  }
+  async function scan() {
+    setMsg("กำลังตรวจรายการ...");
+    const res = await fetch(API, { headers: { Authorization: `Bearer ${await token()}` } });
+    const j = await res.json();
+    if (!res.ok) { setMsg(`ตรวจไม่สำเร็จ: ${j.error}`); return; }
+    setRows(j.groups); setMsg("");
+  }
+  async function remove(r: Row) {
+    setBusy(r.group); setMsg("");
+    const res = await fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${await token()}` },
+      body: JSON.stringify({ group: r.group, expectedCount: r.photos }),
+    });
+    const j = await res.json();
+    setBusy("");
+    if (!res.ok) { setMsg(`ไม่สำเร็จ: ${j.error}`); return; }
+    setMsg(`${j.group}: ย้ายออกแล้ว ${j.removed} รูป · ไม่สำเร็จ ${j.failed}${j.remaining ? ` · เหลือ ${j.remaining} รูป กดอีกครั้ง` : ""}`);
+    setConfirmed(c => ({ ...c, [r.group]: false }));
+    scan();
+  }
+
+  if (!user?.isAdmin) return <div className="p-6 text-aviva-secondary">หน้านี้สำหรับผู้บริหาร (CEO/COO/admin) เท่านั้น</div>;
+
+  return (
+    <div className="min-h-screen bg-aviva-bg pb-24">
+      <div className="sticky top-0 z-40 bg-aviva-bg/95 backdrop-blur-sm border-b border-aviva-gold/10 px-4 pt-12 pb-4">
+        <div className="max-w-lg mx-auto flex items-center gap-3">
+          <Link href="/settings" className="p-2 rounded-xl bg-aviva-card border border-aviva-gold/10"><ChevronLeft size={18} className="text-aviva-secondary" /></Link>
+          <div className="flex items-center gap-2"><Archive size={18} className="text-amber-400" /><h1 className="text-lg font-bold text-aviva-text">ย้ายรูปเก่าเกิน 3 เดือนไป OneDrive</h1></div>
+        </div>
+      </div>
+      <div className="px-4 py-6 max-w-lg mx-auto space-y-4">
+        <GlassCard className="p-4 space-y-2">
+          <p className="text-sm text-aviva-text">ลบรูปรายงานที่อัปโหลดเกิน 3 เดือนออกจากแอป ต้นฉบับอยู่ใน OneDrive โฟลเดอร์ AVIVA ONE รูปรายแปลง</p>
+          <p className="text-xs text-amber-400 flex gap-1"><AlertTriangle size={14} className="shrink-0" />รูปจะหายจากรายงานในแอป ต้องการดูให้ใช้หน้า &quot;เรียกคืนรูปแปลงจาก OneDrive&quot;</p>
+        </GlassCard>
+        {!rows && <button onClick={scan} className="w-full py-3 rounded-xl bg-aviva-gold text-black font-semibold">ตรวจรายการ</button>}
+        {rows?.map(r => (
+          <GlassCard key={r.group} className="p-4 space-y-3">
+            <p className="text-sm text-aviva-text">{r.group} · รูปเก่ากว่า 3 เดือน {r.photos} รูป</p>
+            {r.photos === 0 && <p className="text-xs text-aviva-secondary">ไม่มีรูปเหลือให้ย้าย</p>}
+            {r.photos > 0 && (
+              <>
+                <label className="flex items-start gap-2 text-xs text-aviva-secondary">
+                  <input type="checkbox" checked={!!confirmed[r.group]} onChange={e => setConfirmed(c => ({ ...c, [r.group]: e.target.checked }))} />
+                  ยืนยันว่ามีไฟล์สำรองของ {r.group} ใน OneDrive ครบแล้ว
+                </label>
+                <button disabled={!confirmed[r.group] || busy === r.group} onClick={() => remove(r)}
+                  className="w-full py-3 rounded-xl bg-amber-500 text-black font-semibold disabled:opacity-40">
+                  {busy === r.group ? "กำลังย้าย..." : `ย้ายรูป ${r.group} ออกจากแอป`}
+                </button>
+              </>
+            )}
+          </GlassCard>
+        ))}
+        {msg && <p className="text-sm text-aviva-text">{msg}</p>}
+      </div>
+    </div>
+  );
+}

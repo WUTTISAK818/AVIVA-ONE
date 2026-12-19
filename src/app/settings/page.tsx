@@ -192,6 +192,11 @@ export default function SettingsPage() {
               <div className="flex-1"><p className="text-sm text-aviva-text">ย่อรูปรายงานเก่า</p><p className="text-xs text-aviva-secondary">ลดพื้นที่เก็บไฟล์ — ย่อรูปที่เก่ากว่า 3 เดือน</p></div>
               <ChevronRight size={16} className="text-aviva-secondary/50" />
             </Link>
+            <Link href="/settings/remove-plot-photos" className="flex items-center gap-3 px-4 py-3 hover:bg-aviva-gold/5 transition-all border-t border-aviva-gold/10">
+              <div className="w-8 h-8 rounded-full bg-rose-500/10 border border-rose-500/20 flex items-center justify-center"><ImageDown size={14} className="text-rose-400" /></div>
+              <div className="flex-1"><p className="text-sm text-aviva-text">ลบรูปแปลงที่โอนแล้ว</p><p className="text-xs text-aviva-secondary">ลบรูปรายงานของแปลงที่โอนแล้ว (ต้องสำรองครบก่อน)</p></div>
+              <ChevronRight size={16} className="text-aviva-secondary/50" />
+            </Link>
             </>)}
           </GlassCard>
         )}

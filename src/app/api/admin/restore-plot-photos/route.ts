@@ -23,7 +23,8 @@ export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as { items?: In[] };
   const items = (body.items ?? []).slice(0, 50);
   const db = getSupabaseAdmin();
-  const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/${BUCKET}/`;
+  // ตัด / ท้าย URL ออก กันลิงก์เป็น //storage (เจอตอนทดสอบเรียกคืน A04 20 ธ.ค.)
+  const base = `${(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "")}/storage/v1/object/public/${BUCKET}/`;
   const results: { path: string; status: "linked" | "exists" | "skipped"; reason?: string }[] = [];
 
   for (const it of items) {

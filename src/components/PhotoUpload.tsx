@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useState, useRef } from "react";
 import { Upload, X, Image as ImageIcon, Loader } from "lucide-react";
 
@@ -36,7 +37,7 @@ export function PhotoUpload({
       formData.append("activityId", activityId);
       formData.append("userId", userId);
 
-      const response = await fetch("/api/activity/upload-photo", {
+      const response = await authFetch("/api/activity/upload-photo", {
         method: "POST",
         body: formData,
       });
@@ -62,7 +63,7 @@ export function PhotoUpload({
 
   const handleRemovePhoto = async (photoUrl: string) => {
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `/api/activity/upload-photo?activityId=${activityId}&photoUrl=${encodeURIComponent(photoUrl)}`,
         { method: "DELETE" }
       );

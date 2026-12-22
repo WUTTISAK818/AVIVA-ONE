@@ -1,6 +1,7 @@
 "use client";
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   TrendingUp, TrendingDown, DollarSign, Plus, X, Clock, ClipboardCheck,
@@ -66,7 +67,7 @@ export default function CommandsContent() {
 
   const fetchCommands = async () => {
     try {
-      const res = await fetch('/api/tasks?type=commands');
+      const res = await authFetch('/api/tasks?type=commands');
       if (res.ok) {
         const data = await res.json();
         setTasks(data);

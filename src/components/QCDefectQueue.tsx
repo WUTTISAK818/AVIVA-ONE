@@ -1,5 +1,6 @@
 'use client'
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -94,7 +95,7 @@ export default function QCDefectQueue({ defects }: { defects: DefectRow[] }) {
     // optimistic
     setRows(prev => prev.map(r => (r.id === d.id ? { ...r, status: next } : r)))
     try {
-      const res = await fetch(`/api/qc-defects/${d.id}`, {
+      const res = await authFetch(`/api/qc-defects/${d.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: next }),

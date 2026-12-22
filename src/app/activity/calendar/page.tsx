@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useState, useEffect } from "react";
 import {
   ChevronLeft,
@@ -46,7 +47,7 @@ export default function ActivityCalendarPage() {
         ...(filters.activityType && { activity_type: filters.activityType }),
       });
 
-      const response = await fetch(`/api/activity/calendar?${params}`);
+      const response = await authFetch(`/api/activity/calendar?${params}`);
       const result = await response.json();
 
       if (result.success) {
@@ -61,7 +62,7 @@ export default function ActivityCalendarPage() {
 
   const loadComments = async (activityId: string) => {
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `/api/activity/${activityId}/comment`
       );
       const result = await response.json();

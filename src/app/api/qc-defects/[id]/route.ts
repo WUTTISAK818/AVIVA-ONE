@@ -1,3 +1,4 @@
+import { requireLogin } from "@/lib/require-login";
 import { getSupabaseAdmin } from '@/lib/supabase'
 import { dbErrorResponse } from '@/lib/api'
 
@@ -9,6 +10,8 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireLogin(request);
+  if (denied) return denied;
   const { id } = await params
   let body: Record<string, unknown>
   try {

@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useState, useEffect } from "react";
 import { Plus, Target } from "lucide-react";
 import { useCurrentUser } from "@/lib/user-context";
@@ -29,7 +30,7 @@ export default function GoalsPage() {
   const loadGoals = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/activity/goals`);
+      const response = await authFetch(`/api/activity/goals`);
       const result = await response.json();
 
       if (result.success) {
@@ -46,7 +47,7 @@ export default function GoalsPage() {
     e.preventDefault();
 
     try {
-      const response = await fetch(`/api/activity/goals`, {
+      const response = await authFetch(`/api/activity/goals`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

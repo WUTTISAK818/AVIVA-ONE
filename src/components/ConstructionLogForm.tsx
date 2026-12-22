@@ -1,5 +1,6 @@
 'use client'
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Save, Send, ImagePlus, X, Loader2, CheckCircle2 } from 'lucide-react'
@@ -46,7 +47,7 @@ export default function ConstructionLogForm({ projects }: { projects: ProjectOpt
     setError(null)
     setDone(null)
     try {
-      const res = await fetch('/api/construction-logs', {
+      const res = await authFetch('/api/construction-logs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

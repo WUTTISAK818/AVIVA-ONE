@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useState, useEffect } from "react";
 import { useCurrentUser } from "@/lib/user-context";
 import SectionHeader from "@/components/SectionHeader";
@@ -27,7 +28,7 @@ export default function ActivityStreamPage() {
       startDate.setDate(startDate.getDate() - days);
       const startDateStr = thaiDateOf(startDate);
 
-      const response = await fetch(
+      const response = await authFetch(
         `/api/activity/by-date?date=${startDateStr}`
       );
       const result = await response.json();
@@ -35,7 +36,7 @@ export default function ActivityStreamPage() {
       if (result.success) {
         const today = thaiDateStr();
         const { data: todayActivities } = await (
-          await fetch(`/api/activity/by-date?date=${today}`)
+          await authFetch(`/api/activity/by-date?date=${today}`)
         ).json();
 
         setActivities([...(todayActivities || []), ...(result.data || [])]);
@@ -49,7 +50,7 @@ export default function ActivityStreamPage() {
 
   const loadComments = async (activityId: string) => {
     try {
-      const response = await fetch(`/api/activity/${activityId}/comment`);
+      const response = await authFetch(`/api/activity/${activityId}/comment`);
       const result = await response.json();
 
       if (result.success) {
@@ -112,7 +113,7 @@ export default function ActivityStreamPage() {
             }}
             onAddComment={async (text: string) => {
               try {
-                const response = await fetch(
+                const response = await authFetch(
                   `/api/activity/${selectedActivity.id}/comment`,
                   {
                     method: "POST",

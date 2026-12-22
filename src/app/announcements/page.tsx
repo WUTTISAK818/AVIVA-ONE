@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useState, useEffect } from "react";
 import {
   Bell,
@@ -62,7 +63,7 @@ export default function AnnouncementsPage() {
   const loadAnnouncements = async () => {
     try {
       setLoading(true);
-      const response = await fetch(
+      const response = await authFetch(
         `/api/announcements?limit=50&offset=0&include_archived=false`
       );
       const result = await response.json();
@@ -106,7 +107,7 @@ export default function AnnouncementsPage() {
     if (!user) return;
 
     try {
-      const response = await fetch("/api/announcements", {
+      const response = await authFetch("/api/announcements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

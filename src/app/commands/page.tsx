@@ -1,5 +1,6 @@
 'use client';
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useEffect, useState } from 'react';
 import { useCurrentUser } from '@/lib/user-context';
 import { Task } from '@/lib/task-types';
@@ -17,7 +18,7 @@ export default function CommandsPage() {
 
   const fetchCommands = async () => {
     try {
-      const res = await fetch('/api/tasks?type=commands');
+      const res = await authFetch('/api/tasks?type=commands');
       if (res.ok) {
         const data = await res.json();
         setTasks(data);

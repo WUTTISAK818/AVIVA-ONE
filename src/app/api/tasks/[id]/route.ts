@@ -1,3 +1,4 @@
+import { requireLogin } from "@/lib/require-login";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { TaskUpdateInput } from "@/lib/task-types";
@@ -11,6 +12,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireLogin(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
     const { data, error } = await supabase
@@ -32,6 +35,8 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireLogin(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
     const body: TaskUpdateInput = await req.json();
@@ -59,6 +64,8 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireLogin(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
     const body = await req.json();

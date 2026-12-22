@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useEffect, useState } from "react";
 import { ChevronDown, Plus, CheckCircle, Clock, AlertCircle, XCircle, Edit2, ThumbsUp, ThumbsDown } from "lucide-react";
 import type { ComponentType } from "react";
@@ -43,7 +44,7 @@ export default function TasksPage() {
       if (filter.status) params.append("status", filter.status);
       if (filter.priority) params.append("priority", filter.priority);
 
-      const response = await fetch(`/api/tasks?${params}`);
+      const response = await authFetch(`/api/tasks?${params}`);
       if (!response.ok) throw new Error("Failed to fetch tasks");
 
       const data = await response.json();
@@ -58,7 +59,7 @@ export default function TasksPage() {
 
   const handleApprove = async (taskId: string) => {
     try {
-      const response = await fetch(`/api/tasks/${taskId}`, {
+      const response = await authFetch(`/api/tasks/${taskId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "approve" }),
@@ -76,7 +77,7 @@ export default function TasksPage() {
 
   const handleReject = async (taskId: string) => {
     try {
-      const response = await fetch(`/api/tasks/${taskId}`, {
+      const response = await authFetch(`/api/tasks/${taskId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "reject" }),
@@ -94,7 +95,7 @@ export default function TasksPage() {
 
   const handleUpdateProgress = async (taskId: string, progressPct: number, status: TaskStatus) => {
     try {
-      const response = await fetch(`/api/tasks/${taskId}`, {
+      const response = await authFetch(`/api/tasks/${taskId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

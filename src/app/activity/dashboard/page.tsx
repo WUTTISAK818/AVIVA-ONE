@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from "@/lib/auth-fetch";
 import { useState, useEffect } from "react";
 import { useCurrentUser } from "@/lib/user-context";
 import SectionHeader from "@/components/SectionHeader";
@@ -28,10 +29,10 @@ export default function ActivityDashboardPage() {
       setLoading(true);
 
       const [trendsRes, workloadRes, alertsRes, goalsRes] = await Promise.all([
-        fetch(`/api/activity/trends?days=${days}`),
-        fetch(`/api/activity/workload?days=${days}`),
-        fetch(`/api/activity/alerts?is_read=false`),
-        fetch(`/api/activity/goals`),
+        authFetch(`/api/activity/trends?days=${days}`),
+        authFetch(`/api/activity/workload?days=${days}`),
+        authFetch(`/api/activity/alerts?is_read=false`),
+        authFetch(`/api/activity/goals`),
       ]);
 
       const trendsData = await trendsRes.json();
@@ -56,7 +57,7 @@ export default function ActivityDashboardPage() {
 
   const handleDismissAlert = async (alertId: string) => {
     try {
-      await fetch(`/api/activity/alerts`, {
+      await authFetch(`/api/activity/alerts`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ alert_id: alertId, dismissed: true }),

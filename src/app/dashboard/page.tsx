@@ -408,13 +408,15 @@ export default function DashboardPage() {
         if (!mounted) return;
         if (error) { setSalesFunnel(emptyFunnel); return; }
         const leads = (data ?? []) as { id: string; status: string; ai_score: number; loan_approved_date: string | null; created_at: string }[];
+        // ลูกค้าที่ไม่สนใจ/ติดต่อไม่ได้ (rank 8) ไม่นับเป็นขั้นที่เดินหน้า — เดิมถูกนับรวมเป็น "โอน" ทำให้ขายแล้วเกินจำนวนบ้าน (v8.26)
+        const reached = (min: number) => leads.filter(l => { const r = rank(l.status); return r >= min && r < 8; }).length;
         setSalesFunnel({
           totalNew: leads.length,
-          visitCount: leads.filter(l => rank(l.status) >= 2).length,
-          bookedCount: leads.filter(l => rank(l.status) >= 3).length,
-          loanCount: leads.filter(l => rank(l.status) >= 4).length,
+          visitCount: reached(2),
+          bookedCount: reached(3),
+          loanCount: reached(4),
           loanApprovedCount: leads.filter(l => l.loan_approved_date != null).length,
-          transferCount: leads.filter(l => rank(l.status) >= 5).length,
+          transferCount: reached(5),
           hot: leads.filter(l => (l.ai_score ?? 0) >= 80).length,
           warm: leads.filter(l => (l.ai_score ?? 0) >= 50 && (l.ai_score ?? 0) < 80).length,
           cool: leads.filter(l => (l.ai_score ?? 0) < 50).length,
@@ -441,8 +443,9 @@ export default function DashboardPage() {
       });
 
     supabase.from("contractor_installments")
-      .select("amount,status")
-      .eq("project_id", PROJECT_ID)
+      // ตารางนี้ไม่มี project_id — กรองโครงการผ่าน houses
+      .select("amount,status,houses!inner(project_id)")
+      .eq("houses.project_id", PROJECT_ID)
       .eq("status", "approved")
       .then(({ data, error }) => {
         if (!mounted || error) return;

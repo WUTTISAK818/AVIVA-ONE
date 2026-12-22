@@ -2745,6 +2745,58 @@ export default function CRMPage() {
               );
             })()}
 
+            {/* ประวัติการติดต่อ + ประวัติการอนุมัติ — ดึงมาตั้งแต่ก่อนแต่ไม่เคยแสดงบนหน้าจอ (v8.26) */}
+            <div className="bg-aviva-bg rounded-xl p-3 border border-aviva-gold/10">
+              <p className="text-xs font-semibold text-aviva-gold mb-2">📞 ประวัติการติดต่อ (10 ครั้งล่าสุด)</p>
+              {loadingLogs ? (
+                <p className="text-[11px] text-aviva-secondary">กำลังโหลด…</p>
+              ) : leadLogs.length === 0 ? (
+                <p className="text-[11px] text-aviva-secondary">ยังไม่มีบันทึกการติดต่อ</p>
+              ) : (
+                <div className="space-y-2">
+                  {leadLogs.map((log) => (
+                    <div key={log.id} className="border-b border-aviva-gold/10 pb-2 last:border-0 last:pb-0">
+                      <p className="text-[11px] text-aviva-text font-medium">
+                        {log.contact_channel}{log.call_status ? ` · ${log.call_status}` : ""}
+                        <span className="text-[10px] text-aviva-secondary font-normal"> — {log.created_at ? new Date(log.created_at).toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span>
+                      </p>
+                      {log.call_note && <p className="text-[11px] text-aviva-secondary mt-0.5 whitespace-pre-wrap break-words">{log.call_note}</p>}
+                      {log.photo_url && (
+                        <a href={log.photo_url} target="_blank" rel="noopener noreferrer" className="text-[10px] text-aviva-gold underline">ดูรูปแนบ</a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-aviva-bg rounded-xl p-3 border border-aviva-gold/10">
+              <p className="text-xs font-semibold text-aviva-gold mb-2">✅ ประวัติการอนุมัติ</p>
+              {loadingApprovals ? (
+                <p className="text-[11px] text-aviva-secondary">กำลังโหลด…</p>
+              ) : leadApprovals.length === 0 ? (
+                <p className="text-[11px] text-aviva-secondary">ยังไม่มีรายการอนุมัติ</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {leadApprovals.map((a) => (
+                    <div key={a.id} className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-aviva-text font-medium break-words">{a.workflow_type}{a.source_doc_index ? ` · ${a.source_doc_index}` : ""}</p>
+                        <p className="text-[10px] text-aviva-secondary">
+                          {a.created_at ? new Date(a.created_at).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" }) : ""}
+                          {a.amount != null ? ` · ฿${Number(a.amount).toLocaleString("th-TH")}` : ""}
+                        </p>
+                      </div>
+                      <span className={clsx("text-[10px] font-semibold shrink-0",
+                        a.action_taken === "Approved" ? "text-green-400" : a.action_taken === "Rejected" ? "text-red-400" : "text-amber-400")}>
+                        {a.action_taken === "Approved" ? "อนุมัติ" : a.action_taken === "Rejected" ? "ไม่อนุมัติ" : a.action_taken === "Pending" ? "รออนุมัติ" : a.action_taken}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Customer Installment Section */}
             {BOOKING_STATUSES.includes(selectedLead.status) && (
               <div>

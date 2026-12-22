@@ -6,6 +6,8 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 // ต้นฉบับอยู่ใน OneDrive "AVIVA ONE รูปรายแปลง" แล้ว (ตรวจรายไฟล์ 19 ธ.ค.) เรียกคืนได้ที่หน้า "เรียกคืนรูปแปลงจาก OneDrive"
 // ความปลอดภัย: เฉพาะ admin/ceo/coo · เฉพาะกลุ่มใน ALLOWED_GROUPS · เฉพาะไฟล์ rpt-* ที่ root ที่สร้างก่อน 90 วัน
 // · ต้องส่ง expectedCount ตรงกับที่นับได้จริง · ลบแถวเฉพาะรูปที่ลบไฟล์สำเร็จ
+// · 20 ธ.ค. 69 (กฎ Pom "ต้องสำรองก่อนย้ายทุกครั้ง"): ต้องส่ง verified = รายชื่อไฟล์ที่หน้าเว็บเทียบกับ
+//   รายการรูปทั้งหมด.csv ใน OneDrive แล้วว่ามีและขนาดตรง ถ้ามีไฟล์ใดไม่อยู่ในรายการ จะไม่ลบเลยสักไฟล์
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
@@ -17,7 +19,7 @@ const DAYS = 90;
 const ALLOWED_GROUPS = ["V28", NO_CODE];
 
 type Att = { id: string; file_url: string | null; caption: string | null };
-type Obj = { name: string; created_at: string | null };
+type Obj = { name: string; created_at: string | null; metadata?: { size?: number } | null };
 
 function plotOf(caption: string | null): string | null {
   const m = (caption ?? "").match(/^\s*([A-Za-zก-ฮ]{1,3})\s?-?\s?(\d{1,3})/);
@@ -49,12 +51,12 @@ async function inspect(group: string) {
     if (!data || data.length < 1000) break;
   }
   const cutoff = Date.now() - DAYS * 86400000;
-  const items: { path: string; ids: string[] }[] = [];
+  const items: { path: string; size: number; ids: string[] }[] = [];
   for (const o of objs) {
     if (!o.name.startsWith("rpt-") || !o.created_at || new Date(o.created_at).getTime() >= cutoff) continue;
     const rows = byPath.get(o.name) ?? [];
     const g = rows.length ? (plotOf(rows[0].caption) ?? NO_CODE) : NO_CODE;
-    if (g === group) items.push({ path: o.name, ids: rows.map(r => r.id) });
+    if (g === group) items.push({ path: o.name, size: Number(o.metadata?.size ?? 0), ids: rows.map(r => r.id) });
   }
   return items;
 }
@@ -64,7 +66,10 @@ export async function GET(req: NextRequest) {
   if (error) return NextResponse.json({ error }, { status: 403 });
   try {
     const out = [];
-    for (const g of ALLOWED_GROUPS) out.push({ group: g, photos: (await inspect(g)).length });
+    for (const g of ALLOWED_GROUPS) {
+      const items = await inspect(g);
+      out.push({ group: g, photos: items.length, files: items.map(i => ({ path: i.path, size: i.size })) });
+    }
     return NextResponse.json({ groups: out, days: DAYS });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "inspect failed" }, { status: 500 });
@@ -75,12 +80,15 @@ export async function POST(req: NextRequest) {
   const { error } = await verifyAuth(req, SUPER);
   if (error) return NextResponse.json({ error }, { status: 403 });
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return NextResponse.json({ error: "missing service key" }, { status: 500 });
-  const body = (await req.json().catch(() => ({}))) as { group?: string; expectedCount?: number };
+  const body = (await req.json().catch(() => ({}))) as { group?: string; expectedCount?: number; verified?: string[] };
   const group = String(body.group ?? "");
   if (!ALLOWED_GROUPS.includes(group)) return NextResponse.json({ error: "กลุ่มนี้ยังไม่อนุญาต" }, { status: 400 });
   try {
     const items = await inspect(group);
     if (body.expectedCount !== items.length) return NextResponse.json({ error: `จำนวนไม่ตรง: หน้าจอ ${body.expectedCount} / ระบบ ${items.length}` }, { status: 409 });
+    const verified = new Set(Array.isArray(body.verified) ? body.verified : []);
+    const notBacked = items.filter(i => !verified.has(i.path)).length;
+    if (notBacked) return NextResponse.json({ error: `ยังไม่ได้ยืนยันว่าสำรองแล้ว ${notBacked} รูป — ไม่ได้ลบรูปใดเลย` }, { status: 409 });
     const db = getSupabaseAdmin();
     let removed = 0; let failed = 0;
     const started = Date.now();

@@ -69,8 +69,8 @@ export default function ActivityPage() {
       const [sa, calls, jv, cr, inst, po] = await Promise.all([
         supabase.from("sales_activities").select("id", { count: "exact", head: true })
           .eq("created_by", user.id).gte("activity_date", dStart).lte("activity_date", dEnd),
-        supabase.from("crm_logs").select("id", { count: "exact", head: true })
-          .eq("created_by_id", user.id).gte("created_at", dStart).lte("created_at", dEnd),
+        supabase.from("crm_logs").select("log_id", { count: "exact", head: true })
+          .eq("created_by_id", user.id).gte("contact_date", dStart).lte("contact_date", dEnd),
         supabase.from("jv_entries").select("id", { count: "exact", head: true })
           .eq("created_by", user.id).eq("jv_date", date),
         supabase.from("construction_reports").select("id", { count: "exact", head: true })

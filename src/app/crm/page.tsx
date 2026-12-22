@@ -516,13 +516,15 @@ export default function CRMPage() {
     setLoadingLogs(true);
     setLoadingApprovals(true);
     supabase.from("crm_logs")
-      .select("id,contact_channel,call_status,call_note,created_at,photo_url")
+      // crm_logs ใช้ PK log_id และเวลา contact_date (ไม่มีคอลัมน์ id/created_at) — ตั้งชื่อแฝงให้ตรงกับ interface CrmLog
+      .select("id:log_id,contact_channel,call_status,call_note,created_at:contact_date,photo_url")
       .eq("lead_id", selectedLead.id)
-      .order("created_at", { ascending: false })
+      .order("contact_date", { ascending: false })
       .limit(10)
       .then(({ data }) => { setLeadLogs((data ?? []) as CrmLog[]); setLoadingLogs(false); });
     supabase.from("approval_logs")
-      .select("id,workflow_type,source_doc_index,action_taken,created_at,amount")
+      // approval_logs ใช้ PK approval_id (ไม่มีคอลัมน์ id)
+      .select("id:approval_id,workflow_type,source_doc_index,action_taken,created_at,amount")
       .eq("source_record_id", selectedLead.id)
       .order("created_at", { ascending: false })
       .then(({ data }) => { setLeadApprovals((data ?? []) as ApprovalLog[]); setLoadingApprovals(false); });

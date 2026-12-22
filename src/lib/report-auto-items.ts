@@ -84,7 +84,7 @@ export async function buildAutoItems(
         .from("crm_logs")
         .select("contact_channel, call_status, call_note")
         .eq("created_by_id", user.id)
-        .gte("created_at", dayStart).lte("created_at", dayEnd);
+        .gte("contact_date", dayStart).lte("contact_date", dayEnd);
       (calls ?? []).forEach((l: Record<string, any>) => {
         const channel = l.contact_channel ?? "ติดต่อ";
         const status = l.call_status ? ` (${l.call_status})` : "";

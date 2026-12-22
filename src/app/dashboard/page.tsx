@@ -274,7 +274,7 @@ export default function DashboardPage() {
       supabase.from("warranty_claims").select("id", { count: "exact" }).eq("status", "pending").eq("project_id", PROJECT_ID),
       supabase.from("leads").select("id", { count: "exact" }).eq("project_id", PROJECT_ID).is("duplicate_of", null),
       supabase.from("documents").select("id", { count: "exact" }).eq("status", "pending").eq("project_id", PROJECT_ID),
-      supabase.from("contractor_installments").select("status,amount").eq("project_id", PROJECT_ID),
+      supabase.from("contractor_installments").select("status,amount,houses!inner(project_id)").eq("houses.project_id", PROJECT_ID),
     ]).then(([approvalsR, txnsR, employeesR, claimsR, leadsR, docsR, instsR]) => {
       const allTxns = txnsR.status === "fulfilled"
         ? (txnsR.value.data ?? []) as { amount: number; created_at: string; transaction_type: string }[]
@@ -353,7 +353,7 @@ export default function DashboardPage() {
       });
 
     const refreshInsts = () => {
-      supabase.from("contractor_installments").select("status,amount").eq("project_id", PROJECT_ID)
+      supabase.from("contractor_installments").select("status,amount,houses!inner(project_id)").eq("houses.project_id", PROJECT_ID)
         .then(({ data }) => {
           const insts = (data ?? []) as { status: string }[];
           setConstructionStats({

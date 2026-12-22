@@ -29,7 +29,7 @@ interface Installment {
   status: string;
   amount: number;
   house_number?: string;
-  project_id: string;
+  project_id?: string;
   created_at: string;
   updated_at?: string;
 }
@@ -110,14 +110,15 @@ export default function AuditPage() {
     setLoading(true);
     const { data } = await supabase
       .from("contractor_installments")
-      .select("id,name,status,amount,project_id,created_at,updated_at,house_id")
-      .eq("project_id", "aaaaaaaa-0000-0000-0000-000000000001")
+      // contractor_installments ไม่มี project_id/updated_at — กรองโครงการผ่าน houses
+      .select("id,name,status,amount,created_at,house_id,houses!inner(project_id)")
+      .eq("houses.project_id", "aaaaaaaa-0000-0000-0000-000000000001")
       .gte("created_at", startDate)
       .lte("created_at", endDate + "T23:59:59")
       .order("created_at", { ascending: false })
       .limit(200);
     if (data) {
-      const houseIds = [...new Set(data.map((r: Record<string, string>) => r.house_id).filter(Boolean))];
+      const houseIds = [...new Set(data.map((r) => r.house_id as string).filter(Boolean))];
       if (houseIds.length > 0) {
         const { data: houses } = await supabase.from("houses").select("id,house_number").in("id", houseIds);
         const houseMap = Object.fromEntries((houses ?? []).map((h: { id: string; house_number: string }) => [h.id, h.house_number]));

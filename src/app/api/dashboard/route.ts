@@ -99,9 +99,9 @@ export async function GET(req: NextRequest) {
         .lte("activity_date", endDate),
       supabase
         .from("crm_logs")
-        .select("id, created_at")
-        .gte("created_at", dStart)
-        .lte("created_at", dEnd),
+        .select("id:log_id, created_at:contact_date")
+        .gte("contact_date", dStart)
+        .lte("contact_date", dEnd),
       supabase
         .from("jv_entries")
         .select("id, jv_date")
@@ -114,9 +114,10 @@ export async function GET(req: NextRequest) {
         .lte("created_at", dEnd),
       supabase
         .from("contractor_installments")
-        .select("id, updated_at")
-        .gte("updated_at", dStart)
-        .lte("updated_at", dEnd),
+        // ตารางนี้ไม่มี updated_at — ใช้ created_at แทนโดยตั้งชื่อแฝงให้โค้ดด้านล่างใช้ต่อได้
+        .select("id, updated_at:created_at")
+        .gte("created_at", dStart)
+        .lte("created_at", dEnd),
       supabase
         .from("purchase_orders")
         .select("id, created_at")

@@ -29,10 +29,10 @@ export async function GET(req: NextRequest) {
       { data: conReports, error: conRepErr },
     ] = await Promise.all([
       supabase.from("sales_activities").select("id, activity_date", { count: "exact" }).gte("activity_date", dStart).lte("activity_date", dEnd),
-      supabase.from("crm_logs").select("id, created_at", { count: "exact" }).gte("created_at", dStart).lte("created_at", dEnd),
+      supabase.from("crm_logs").select("id:log_id, created_at:contact_date", { count: "exact" }).gte("contact_date", dStart).lte("contact_date", dEnd),
       supabase.from("jv_entries").select("id, jv_date", { count: "exact" }).gte("jv_date", startDate).lte("jv_date", endDate),
       supabase.from("construction_reports").select("id, created_at", { count: "exact" }).gte("created_at", dStart).lte("created_at", dEnd),
-      supabase.from("contractor_installments").select("id, updated_at", { count: "exact" }).gte("updated_at", dStart).lte("updated_at", dEnd),
+      supabase.from("contractor_installments").select("id, created_at", { count: "exact" }).gte("created_at", dStart).lte("created_at", dEnd),
       supabase.from("purchase_orders").select("id, created_at", { count: "exact" }).gte("created_at", dStart).lte("created_at", dEnd),
       supabase.from("daily_activity_log").select("id, activity_date", { count: "exact" }).gte("activity_date", dStart).lte("activity_date", dEnd),
       supabase.from("construction_reports").select("id, photo_urls, photo_url").limit(3),

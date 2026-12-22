@@ -24,7 +24,8 @@ import AttachDocButton from "@/components/AttachDocButton";
 import { renderDocShell, renderItemsTable, esc, type DocTemplate } from "@/lib/doc-templates";
 import SignedImg from "@/components/SignedImg";
 import { PhotoGallery } from "@/components/PhotoGallery";
-import { toSignedUrl, removeStorageByUrls } from "@/lib/storage";
+import { toSignedUrl } from "@/lib/storage";
+import { authFetch } from "@/lib/auth-fetch";
 import WorkflowTimeline from "@/components/WorkflowTimeline";
 import { logWorkflowEvent, createWorkQueue, closeWorkQueue, notifyPush, notifyContractor } from "@/lib/workflow-events";
 import { nudgeApproval, waitDaysFrom } from "@/lib/nudge";
@@ -1046,10 +1047,17 @@ export default function ConstructionPage() {
   };
 
   const removeTask = async (taskId: string) => {
-    const t = instTasks.find(x => x.id === taskId);
-    await supabase.from("installment_tasks").delete().eq("id", taskId);
-    // ลบรูปงานจริงใน storage ด้วย กันไฟล์ค้างกินพื้นที่ (เดิมลบแค่แถว task รูปยังอยู่)
-    if (t) await removeStorageByUrls([...(t.photo_urls ?? []), t.photo_url]);
+    if (!confirm("ลบรายการงานนี้พร้อมรูป? ลบแล้วกู้คืนไม่ได้")) return;
+    // ลบที่ server — เบราว์เซอร์ไม่มีสิทธิ์ลบแถวและไฟล์จริง
+    const res = await authFetch("/api/photos/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "installment_task", id: taskId }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      const d = await res?.json().catch(() => null);
+      setToast({ msg: d?.error ?? "ลบรายการงานไม่สำเร็จ", type: "error" });
+      return;
+    }
     setInstTasks(prev => prev.filter(t => t.id !== taskId));
   };
 

@@ -1,4 +1,5 @@
 -- P1-3 (Pom อนุมัติ 14 และ 22 ธ.ค. 2569): เลิกใช้ policy เขียนแบบ true บน 9 ตาราง
+-- ใช้กับฐานข้อมูลจริงแล้ว (ชื่อ migration: tighten_rls_9_tables)
 -- rollback: สร้าง policy เดิมคืน (ALL/true ให้ authenticated) ตามชื่อที่ DROP ด้านล่าง
 
 -- งวดลูกค้า (ลบ = manager เท่านั้น ตาม policy เดิมที่คงไว้)

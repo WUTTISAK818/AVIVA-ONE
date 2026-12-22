@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { ClipboardList, Plus, X, Camera, Send, Clock, CheckCircle, AlertTriangle, ChevronDown, ChevronUp, MapPin, Wifi, WifiOff, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { useCurrentUser } from "@/lib/user-context";
 import { supabase } from "@/lib/supabase";
-import { toSignedUrl, toSignedUrls, removeStorageByUrls } from "@/lib/storage";
+import { toSignedUrl, toSignedUrls } from "@/lib/storage";
+import { authFetch } from "@/lib/auth-fetch";
 import { compressImage } from "@/lib/image-compress";
 import { createNotification } from "@/lib/notify";
 import { saveDraftLocally, loadDraftLocally, clearDraftLocally, isOnline, useOnlineStatus } from "@/lib/offline-sync";
@@ -392,8 +393,17 @@ export default function ReportsPage() {
     if (formLocked) return;
     const att = attachments[idx];
     if (!confirm("ลบรูปนี้? ลบแล้วกู้คืนไม่ได้")) return;
-    if (att.id) await supabase.from("work_report_attachments").delete().eq("id", att.id);
-    await removeStorageByUrls([att.file_url]);
+    if (att.id) {
+      const res = await authFetch("/api/photos/delete", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "report_attachment", id: att.id }),
+      }).catch(() => null);
+      if (!res?.ok) {
+        const d = await res?.json().catch(() => null);
+        showToast(d?.error ?? "ลบรูปไม่สำเร็จ", "error");
+        return;
+      }
+    }
     setAttachments(prev => prev.filter((_, i) => i !== idx));
   }
 

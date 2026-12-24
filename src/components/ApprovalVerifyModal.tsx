@@ -41,6 +41,14 @@ export default function ApprovalVerifyModal({
   const [uploading, setUploading] = useState(false);
   const [uploadErr, setUploadErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [signedFile, setSignedFile] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setSignedFile(null);
+    if (data?.fileUrl) toSignedUrl(data.fileUrl).then((u) => { if (alive) setSignedFile(u); });
+    return () => { alive = false; };
+  }, [data?.fileUrl]);
 
   const loadAttachments = async (id: string) => {
     const rows = await getEntityDocuments("approval_log", id);
@@ -165,8 +173,16 @@ export default function ApprovalVerifyModal({
               </Link>
             )}
             {data.fileUrl && (
-              <a href={data.fileUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium border border-aviva-gold/30 bg-aviva-gold/10 text-aviva-gold">
-                <ExternalLink size={13} /> เปิดไฟล์แนบ
+              // ไฟล์อยู่ใน bucket ส่วนตัว — ต้องเปิดด้วย signed URL (ลิงก์สาธารณะขึ้น "Bucket not found")
+              <a href={signedFile ?? "#"} target="_blank" rel="noopener noreferrer"
+                onClick={(e) => { if (!signedFile) e.preventDefault(); }}
+                className="block rounded-xl border border-aviva-gold/30 bg-aviva-gold/10 p-2 text-center">
+                {signedFile && isImg(data.fileUrl) && (
+                  <img src={signedFile} alt="ไฟล์แนบ" className="mx-auto max-h-56 rounded-lg object-contain mb-1.5" />
+                )}
+                <span className="flex items-center justify-center gap-1.5 text-xs font-medium text-aviva-gold">
+                  <ExternalLink size={13} /> {signedFile ? "เปิดไฟล์แนบ (สลิป/เอกสาร)" : "กำลังโหลดไฟล์แนบ..."}
+                </span>
               </a>
             )}
 

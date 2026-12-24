@@ -39,8 +39,9 @@ import { closeWorkQueue, submitApprovalQueue } from "@/lib/workflow-events";
 import { uploadPhotos } from "@/lib/upload-photos";
 import MultiPhotoInput from "@/components/MultiPhotoInput";
 import { PAYMENT_PLAN, DEFAULT_BOOKING_DEPOSIT, bookingDepositOf, defaultInstallments } from "@/lib/payment-plan";
-import { postJv } from "@/lib/jv";
-import { BANK, CUSTOMER_ADVANCE } from "@/lib/gl-accounts";
+import { PAYMENT_RECEIPT_WORKFLOW } from "@/lib/payment-receipt";
+import { checkUploadFile } from "@/lib/upload-photos";
+import { compressImage } from "@/lib/image-compress";
 import { COMPANY } from "@/lib/company-info";
 import ReportSubmitModal, { type AutoReportItem } from "@/components/ReportSubmitModal";
 import { buildAutoItems } from "@/lib/report-auto-items";
@@ -229,7 +230,7 @@ interface CustomerInstallment {
   amount: number;
   due_date: string | null;
   paid_date: string | null;
-  status: 'pending' | 'paid' | 'overdue';
+  status: 'pending' | 'pending_verify' | 'paid' | 'overdue';
   notes: string | null;
 }
 
@@ -482,6 +483,8 @@ export default function CRMPage() {
   const [custInsts, setCustInsts] = useState<CustomerInstallment[]>([]);
   const [loadingCustInsts, setLoadingCustInsts] = useState(false);
   const [payRef, setPayRef] = useState<Record<string, { ref: string; date: string }>>({});
+  const [paySlip, setPaySlip] = useState<Record<string, File>>({});
+  const [reportingId, setReportingId] = useState<string | null>(null);
   // แก้ยอด/วันครบกำหนดรายงวด — ราคาขายแต่ละแปลงไม่เท่ากัน (โปรโมชั่น/ส่วนลดตามช่วงเวลา)
   // สูตรมาตรฐานใช้เป็นค่าตั้งต้นเท่านั้น ยอดจริงต้องพิมพ์ทับได้ (Pom แจ้ง 24 ต.ค. 69)
   const [instEdit, setInstEdit] = useState<Record<string, { amount: string; due: string }>>({});
@@ -1090,7 +1093,7 @@ export default function CRMPage() {
     }
     const due = draft.due.trim() === "" ? null : normalizeDateInput(draft.due);
     const { error } = await supabase.from("customer_installments")
-      .update({ amount: amt, due_date: due }).eq("id", inst.id).neq("status", "paid");
+      .update({ amount: amt, due_date: due }).eq("id", inst.id).in("status", ["pending", "overdue"]);
     if (error) { setToast({ msg: thaiDbError(error, "บันทึกยอดงวด"), type: "error" }); return; }
     await supabase.from("audit_log").insert({
       module: "crm", action: "installment_edit", record_id: inst.lead_id,
@@ -1123,55 +1126,76 @@ export default function CRMPage() {
     setToast({ msg: "ลบตารางเดิมแล้ว — กด 'สร้างตาราง' เพื่อสร้างใหม่", type: "success" });
   };
 
-  const markCustInstPaid = async (inst: CustomerInstallment) => {
-    const today = thaiDateStr();
-    const ref = payRef[inst.id]?.ref ?? "";
-    const date = payRef[inst.id]?.date ?? today;
-    const byName = user?.full_name ?? user?.email ?? "ฝ่ายการเงิน";
-    // กันกดซ้ำแล้วลงบัญชีซ้ำ — เงื่อนไข .neq("status","paid") ทำให้ "คนแรกที่กดเท่านั้นที่ได้"
-    // ถ้ากดรัวหรือเน็ตช้าแล้วกดใหม่ คำสั่งที่ 2 จะไม่ตรงเงื่อนไข จึงไม่คืนแถวและไม่ลงบัญชีซ้ำ
-    // (เกิดจริงแล้ว: ตรวจพบ 24 ต.ค. 69 ว่ารายรับเกินจริง 8,833,000 บาท จากการกดซ้ำ 4 รายการ
-    //  เช่น "งวดโอนกรรมสิทธิ์ — คุณดารณี 5,230,000" ลงบัญชี 2 ครั้งในวินาทีเดียวกัน)
-    const { data: claimed, error } = await supabase.from("customer_installments")
-      .update({ status: 'paid', paid_date: today, transfer_ref: ref || null, transfer_date: date || null, paid_by: byName })
-      .eq("id", inst.id).neq("status", "paid").select("id");
-    if (error) { setToast({ msg: thaiDbError(error, "บันทึกรับชำระ"), type: "error" }); return; }
-    if (!claimed || claimed.length === 0) {
-      setCustInsts(prev => prev.map(i => i.id === inst.id ? { ...i, status: 'paid' } : i));
-      setToast({ msg: `${inst.name} ถูกบันทึกรับชำระไปแล้ว — ไม่ลงบัญชีซ้ำ`, type: "error" });
-      return;
-    }
-    // ลงบัญชีรับเงิน (รายรับ) อัตโนมัติ — งวดดาวน์/ผ่อน เข้าสมุดการเงินทันที
-    const custName = selectedLead?.customer_name ?? "";
-    const amt = Number(inst.amount) || 0;
-    if (amt > 0) {
-      const { error: finErr } = await supabase.from("finance_transactions").insert({
-        transaction_type: "income", amount: amt, category: "รับชำระงวด/เงินดาวน์",
-        description: `รับชำระ ${inst.name}${custName ? ` — ${custName}` : ""}${ref ? ` (อ้างอิง ${ref})` : ""}`,
-        approved_by: user?.id ?? null, project_id: PROJECT_ID,
-      });
-      // ห้ามล้มเหลวเงียบ — ถ้าลงบัญชีไม่ผ่าน ผู้ใช้ต้องรู้ ไม่ใช่เห็นว่า "รับแล้ว" ทั้งที่เงินไม่เข้าสมุด
-      if (finErr) {
-        setToast({ msg: `บันทึกรับเงินแล้ว แต่ลงบัญชีไม่สำเร็จ: ${thaiDbError(finErr, "ลงบัญชี")} — แจ้งฝ่ายการเงินด่วน`, type: "error" });
+  /** v8.29 — ฝ่ายขาย "แจ้งรับเงิน + แนบสลิป" เท่านั้น (Maker) แล้วผู้ตรวจเงินเข้า (CEO) ยืนยันในหน้าอนุมัติ (Checker)
+   *  เดิมฝ่ายขายกดยืนยันชำระเองได้ทันที และ JV ลงไม่ผ่านแบบเงียบเพราะ jv_entries เขียนได้เฉพาะฝ่ายการเงิน
+   *  การเปลี่ยนเป็น "paid" + ลงรายการเงิน + ลง JV ทำที่ /api/payments/verify เท่านั้น (DB trigger บังคับ) */
+  const reportCustInstPaid = async (inst: CustomerInstallment) => {
+    const ref = (payRef[inst.id]?.ref ?? "").trim();
+    const date = payRef[inst.id]?.date ?? "";
+    const slip = paySlip[inst.id];
+    if (!date) { setToast({ msg: "ใส่วันที่ลูกค้าโอนก่อน", type: "error" }); return; }
+    if (!slip) { setToast({ msg: "แนบสลิปโอนเงินก่อนแจ้งรับเงิน", type: "error" }); return; }
+    if (!(Number(inst.amount) > 0)) { setToast({ msg: "งวดนี้ยังไม่มียอดเงิน — กรอกยอดแล้วกด 'บันทึกยอด' ก่อน", type: "error" }); return; }
+    const bad = checkUploadFile(slip);
+    if (bad) { setToast({ msg: bad, type: "error" }); return; }
+    if (reportingId) return;
+    setReportingId(inst.id);
+    try {
+      const file = await compressImage(slip);
+      const ext = file.name.split(".").pop() ?? "jpg";
+      const path = `entity-docs/installment/${inst.id}/slip-${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage.from("document-attachments").upload(path, file, { upsert: true });
+      if (upErr) { setToast({ msg: thaiDbError(upErr, "แนบสลิป"), type: "error" }); return; }
+      const { data: { publicUrl } } = supabase.storage.from("document-attachments").getPublicUrl(path);
+      const byName = user?.full_name ?? user?.email ?? "ฝ่ายขาย";
+      // กันกดซ้ำ: เปลี่ยนได้เฉพาะงวดที่ยังรอรับเงิน
+      const { data: claimed, error } = await supabase.from("customer_installments")
+        .update({
+          status: "pending_verify", transfer_ref: ref || null, transfer_date: date, slip_url: publicUrl,
+          reported_by: byName, reported_by_user_id: user?.id ?? null, reported_at: new Date().toISOString(),
+        })
+        .eq("id", inst.id).in("status", ["pending", "overdue"]).select("id");
+      if (error) { setToast({ msg: thaiDbError(error, "แจ้งรับเงิน"), type: "error" }); return; }
+      if (!claimed || claimed.length === 0) {
+        setToast({ msg: `${inst.name} ถูกแจ้งรับเงินหรือยืนยันไปแล้ว — โหลดหน้าใหม่เพื่อดูสถานะล่าสุด`, type: "error" });
+        return;
       }
-      // ลง GL: รับเงินดาวน์/งวดผ่อน = Dr เงินฝากธนาคาร / Cr เงินรับล่วงหน้าจากลูกค้า (กลับเป็นรายได้ตอนโอน)
-      await postJv({
-        project_id: PROJECT_ID, jv_date: date || today, ref_number: ref || null,
-        description: `รับชำระ ${inst.name}${custName ? ` — ${custName}` : ""}`,
-        lines: [
-          { account_code: BANK.code, account_name: BANK.name, debit: amt, credit: 0, description: custName },
-          { account_code: CUSTOMER_ADVANCE.code, account_name: CUSTOMER_ADVANCE.name, debit: 0, credit: amt, description: inst.name },
-        ],
+      const custName = selectedLead?.customer_name ?? "";
+      const plot = selectedLead?.plot_number;
+      const amt = Number(inst.amount) || 0;
+      const docNum = await generateDocNumber("RCV");
+      const { error: logErr } = await supabase.from("approval_logs").insert({
+        workflow_type: PAYMENT_RECEIPT_WORKFLOW,
+        source_doc_index: `${docNum} | รับเงิน ${inst.name} — ${custName}${plot ? ` (แปลง ${plot})` : ""}${ref ? ` อ้างอิง ${ref}` : ""} | โดย ${byName}`,
+        submitted_by_user_id: user?.id ?? null,
+        source_record_id: inst.id,
+        current_approver_role: "ceo",
+        action_taken: "Pending",
+        amount: amt,
+        sla_due_at: calcSlaDueAt(PAYMENT_RECEIPT_WORKFLOW),
+        assigned_to_name: "ผู้ตรวจเงินเข้า (CEO)",
+        project_id: PROJECT_ID,
       });
+      if (logErr) {
+        // ส่งเรื่องตรวจไม่สำเร็จ → คืนสถานะงวด กันงวดค้าง "รอตรวจ" ที่ไม่มีใครเห็น
+        await supabase.from("customer_installments")
+          .update({ status: "pending", slip_url: null, reported_by: null, reported_by_user_id: null, reported_at: null })
+          .eq("id", inst.id).eq("status", "pending_verify");
+        setToast({ msg: thaiDbError(logErr, "ส่งเรื่องให้ผู้ตรวจเงินเข้า"), type: "error" });
+        return;
+      }
+      await createNotification({
+        type: "approval", title: `รอตรวจเงินเข้า — ${inst.name}${custName ? ` · ${custName}` : ""}`,
+        message: `${docNum} · ฿${amt.toLocaleString("th-TH")}${plot ? ` · แปลง ${plot}` : ""} · โอน ${date}${ref ? ` · อ้างอิง ${ref}` : ""} · แจ้งโดย ${byName}`,
+        from_dept: "ฝ่ายขาย", to_dept: "ผู้บริหาร", link: "/approvals", record_id: inst.lead_id,
+      });
+      setCustInsts(prev => prev.map(i => i.id === inst.id ? { ...i, status: "pending_verify" } : i));
+      setPayRef(prev => { const next = { ...prev }; delete next[inst.id]; return next; });
+      setPaySlip(prev => { const next = { ...prev }; delete next[inst.id]; return next; });
+      setToast({ msg: `${inst.name} — ส่งให้ผู้ตรวจเงินเข้าแล้ว รอยืนยัน`, type: "success" });
+    } finally {
+      setReportingId(null);
     }
-    await createNotification({
-      type: "success", title: `รับชำระ ${inst.name}${custName ? ` — ${custName}` : ""}`,
-      message: `฿${amt.toLocaleString("th-TH")} เข้าบัญชีแล้ว โดย ${byName}`,
-      from_dept: "ฝ่ายการเงิน", to_dept: "ฝ่ายการเงิน",
-    });
-    setCustInsts(prev => prev.map(i => i.id === inst.id ? { ...i, status: 'paid', paid_date: today } : i));
-    setPayRef(prev => { const next = { ...prev }; delete next[inst.id]; return next; });
-    setToast({ msg: `${inst.name} — บันทึกรับเงิน + ลงบัญชีแล้ว`, type: "success" });
   };
 
   const STATUS_TH: Record<string, string> = {
@@ -2831,7 +2855,7 @@ export default function CRMPage() {
                         <div className="flex items-center justify-between">
                           <div className="min-w-0">
                             <p className="text-xs font-semibold text-aviva-text">{inst.name}</p>
-                            {inst.status === 'paid' ? (
+                            {inst.status === 'paid' || inst.status === 'pending_verify' ? (
                               <p className="text-[10px] text-aviva-secondary">฿{inst.amount.toLocaleString()}</p>
                             ) : (
                               <div className="flex items-center gap-1 mt-0.5">
@@ -2850,6 +2874,8 @@ export default function CRMPage() {
                           <div className="text-right">
                             {inst.status === 'paid' ? (
                               <span className="text-[10px] text-green-400 font-semibold">รับแล้ว {inst.paid_date ? new Date(inst.paid_date).toLocaleDateString("th-TH", { day: "numeric", month: "short" }) : ""}</span>
+                            ) : inst.status === 'pending_verify' ? (
+                              <span className="text-[10px] text-amber-300 font-semibold">รอผู้ตรวจเงินเข้า</span>
                             ) : (
                               <div className="flex flex-col items-end gap-0.5">
                                 <span className="text-[9px] text-aviva-secondary">ครบกำหนด</span>
@@ -2865,7 +2891,7 @@ export default function CRMPage() {
                             )}
                           </div>
                         </div>
-                        {inst.status !== 'paid' && (
+                        {(inst.status === 'pending' || inst.status === 'overdue') && (
                           <div className="flex items-center gap-2 mt-2 flex-wrap">
                             <input
                               type="text"
@@ -2876,13 +2902,20 @@ export default function CRMPage() {
                             />
                             <input
                               type="date"
+                              aria-label={`วันที่ลูกค้าโอน ${inst.name}`}
                               value={payRef[inst.id]?.date ?? ""}
                               onChange={e => setPayRef(prev => ({ ...prev, [inst.id]: { ref: prev[inst.id]?.ref ?? "", date: e.target.value } }))}
                               className="w-28 bg-aviva-bg border border-aviva-gold/20 rounded-lg px-2 py-0.5 text-[10px] text-aviva-text outline-none"
                             />
-                            <button onClick={() => markCustInstPaid(inst)}
-                              className="text-[10px] text-aviva-gold border border-aviva-gold/30 px-2 py-0.5 rounded-lg whitespace-nowrap">
-                              ยืนยันชำระ
+                            <label className={clsx("cursor-pointer text-[10px] border px-2 py-0.5 rounded-lg whitespace-nowrap flex items-center gap-1",
+                              paySlip[inst.id] ? "text-green-400 border-green-500/30" : "text-aviva-secondary border-aviva-gold/20")}>
+                              <Camera size={11} /> {paySlip[inst.id] ? "แนบสลิปแล้ว" : "แนบสลิป"}
+                              <input type="file" accept="image/*,application/pdf" className="hidden"
+                                onChange={e => { const f = e.target.files?.[0]; if (f) setPaySlip(prev => ({ ...prev, [inst.id]: f })); }} />
+                            </label>
+                            <button onClick={() => reportCustInstPaid(inst)} disabled={reportingId === inst.id}
+                              className="text-[10px] text-aviva-gold border border-aviva-gold/30 px-2 py-0.5 rounded-lg whitespace-nowrap disabled:opacity-50">
+                              {reportingId === inst.id ? "กำลังส่ง..." : "แจ้งรับเงิน"}
                             </button>
                             {instEdit[inst.id] && (
                               <button onClick={() => saveCustInst(inst)}
@@ -2891,6 +2924,9 @@ export default function CRMPage() {
                               </button>
                             )}
                           </div>
+                        )}
+                        {inst.status === 'pending_verify' && (
+                          <p className="text-[10px] text-amber-300/80 mt-1.5">แจ้งรับเงินแล้ว รอผู้ตรวจเงินเข้ายืนยันในหน้าอนุมัติ ระบบจะลงบัญชีให้หลังยืนยัน</p>
                         )}
                       </div>
                     ))}

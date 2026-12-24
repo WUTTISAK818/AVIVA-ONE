@@ -4,7 +4,7 @@ import { DEFAULT_BOOKING_DEPOSIT, bookingDepositOf } from "./payment-plan";
 
 // ── ดึงเอกสารต้นเรื่องของคำขออนุมัติ ตามประเภท workflow ──
 const SOURCE: Record<string, { table: string; select: string }> = {
-  Booking_Deposit:    { table: "leads",                  select: "id,customer_name,phone,plot_number,budget,contract_price,booking_deposit,booking_date,financing_type" },
+  Booking_Deposit:    { table: "leads",                  select: "id,customer_name,phone,plot_number,budget,contract_price,booking_deposit,booking_date,financing_type,deposit_slip_url" },
   Contract_Approval:  { table: "leads",                  select: "id,customer_name,phone,plot_number,budget,contract_price,contract_signed_date,delivery_date" },
   Finance_Approval:   { table: "approvals",              select: "id,description,amount,requested_by,note,reference_type,created_at" },
   Marketing_Budget:   { table: "approvals",              select: "id,description,amount,requested_by,note,reference_type,created_at" },
@@ -12,6 +12,7 @@ const SOURCE: Record<string, { table: string; select: string }> = {
   Leave_Request:      { table: "leave_requests",         select: "id,employee_name,employee_dept,leave_type,date_from,date_to,days_count,reason" },
   Installment_Review: { table: "contractor_installments", select: "id,name,installment_no,amount,labor_cost,material_cost,contractor_notes,created_by_name" },
   Document_Approval:  { table: "documents",              select: "id,name,category,file_url,doc_number,uploaded_by,description" },
+  Payment_Receipt:    { table: "customer_installments",  select: "id,name,installment_no,amount,status,transfer_ref,transfer_date,slip_url,reported_by,reported_at,lead_id" },
 };
 
 export async function fetchApprovalSource(workflowType: string, recordId: string | null): Promise<Record<string, unknown> | null> {
@@ -88,6 +89,30 @@ export function buildVerification(
         warnings,
         checklist: [`ยอดเงินจองถูกต้อง (${baht(deposit)})`, "ข้อมูลลูกค้า/แปลงถูกต้อง"],
         fullDocHref: `/documents/generate?lead=${row.id}&type=booking${row.plot_number ? `&plot=${row.plot_number}` : ""}`,
+        // สลิปเงินจอง (v8.29) — เดิมหน้าตรวจขึ้น "ยังไม่มีไฟล์แนบ" ทั้งที่ฝ่ายขายแนบสลิปไว้ที่ลีดแล้ว
+        fileUrl: row.deposit_slip_url ? String(row.deposit_slip_url) : undefined,
+      };
+    }
+    case "Payment_Receipt": {
+      // v8.29 — ตรวจเงินเข้างวดลูกค้า: ผู้ตรวจเทียบสลิปกับบัญชีธนาคารจริงก่อนยืนยัน
+      const warnings: string[] = [];
+      const amt = Number(row.amount) || 0;
+      if (!row.slip_url) warnings.push("ไม่มีสลิปแนบ — ตีกลับให้ฝ่ายขายแนบสลิป");
+      if (!(amt > 0)) warnings.push("ยอดงวดเป็น 0 — ตีกลับให้แก้ยอดก่อน");
+      if (expectedAmount != null && Number(expectedAmount) !== amt)
+        warnings.push(`ยอดตอนแจ้ง (${baht(expectedAmount)}) ไม่ตรงกับยอดงวดปัจจุบัน (${baht(amt)})`);
+      if (row.status !== "pending_verify") warnings.push("งวดนี้ไม่ได้อยู่ในสถานะรอตรวจแล้ว");
+      return {
+        rows: [
+          { label: "งวด", value: txt(row.name) },
+          { label: "ยอดที่ต้องเข้าบัญชี", value: baht(amt), strong: true },
+          { label: "วันที่ลูกค้าโอน", value: thDate(row.transfer_date) },
+          { label: "เลขอ้างอิง", value: txt(row.transfer_ref) },
+          { label: "แจ้งโดย", value: txt(row.reported_by) },
+        ],
+        warnings,
+        checklist: [`เงินเข้าบัญชีธนาคารจริง ${baht(amt)}`, "วันที่และเลขอ้างอิงตรงกับสลิป"],
+        fileUrl: row.slip_url ? String(row.slip_url) : undefined,
       };
     }
     case "Contract_Approval": {

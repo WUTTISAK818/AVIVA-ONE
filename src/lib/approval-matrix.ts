@@ -10,6 +10,7 @@ export const SLA_DAYS: Record<string, number> = {
   Marketing_Budget:   3,
   Purchase_Request:   2,
   Lead_Merge:         2, // ขอรวมลูกค้าซ้ำ (v8.11)
+  Payment_Receipt:    1, // ตรวจเงินเข้างวดลูกค้า (v8.29)
 };
 
 export function calcSlaDueAt(workflowType: string): string {

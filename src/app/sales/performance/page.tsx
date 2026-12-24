@@ -74,6 +74,27 @@ export default function SalesPerformancePage() {
       })
       setChartData(Array.from(chartMap.values()))
 
+      // v8.30: ตัวเลขลูกค้าคำนวณจากตาราง leads จริง (เดิมตั้งเป็น 0 ตายตัว)
+      // ผู้ดูแลลูกค้าใน CRM เก็บเป็นชื่อเต็ม (หรืออีเมลถ้าไม่มีชื่อ) ในช่อง assigned_to · ตัดใบซ้ำ (duplicate_of) ออก
+      const owners = [user.full_name, user.email].filter((v): v is string => !!v && v.trim() !== '')
+      let leadRows: { status: string | null }[] = []
+      if (owners.length > 0) {
+        const { data: lr, error: leadsErr } = await supabase
+          .from('leads')
+          .select('status')
+          .in('assigned_to', owners)
+          .is('duplicate_of', null)
+          .gte('created_at', new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000).toISOString().split('T')[0])
+        if (leadsErr) throw leadsErr
+        leadRows = (lr as { status: string | null }[] | null) ?? []
+      }
+      const countOf = (sts: string[]) => leadRows.filter(r => sts.includes(r.status ?? '')).length
+      const totalLeads = leadRows.length
+      const newLeads = countOf(['New Lead'])
+      const bookedLeads = countOf(['Booking', 'Contract', 'Loan Approved'])
+      const closedLeads = countOf(['Closed Deal', 'Transfer'])
+      const bookingRate = totalLeads > 0 ? ((bookedLeads + closedLeads) / totalLeads) * 100 : 0
+
       // Calculate totals
       const totals = {
         staff_id: user.id,
@@ -81,11 +102,11 @@ export default function SalesPerformancePage() {
         total_calls: logs?.reduce((sum, l) => sum + (l.activities_calls || 0), 0) || 0,
         total_visits: logs?.reduce((sum, l) => sum + (l.activities_visits || 0), 0) || 0,
         total_meetings: logs?.reduce((sum, l) => sum + (l.activities_meetings || 0), 0) || 0,
-        total_leads: 0,
-        new_leads: 0,
-        booked_leads: 0,
-        closed_leads: 0,
-        booking_rate: 0,
+        total_leads: totalLeads,
+        new_leads: newLeads,
+        booked_leads: bookedLeads,
+        closed_leads: closedLeads,
+        booking_rate: bookingRate,
       }
 
       setData(totals)
@@ -153,7 +174,7 @@ export default function SalesPerformancePage() {
         </GlassCard>
         <GlassCard className="p-4 text-center">
           <p className="text-3xl font-bold text-green-400">{data.booking_rate.toFixed(1)}%</p>
-          <p className="text-xs text-gray-400 mt-2">Booking Rate</p>
+          <p className="text-xs text-gray-400 mt-2">Booking Rate (จอง+โอน ÷ ลูกค้าใหม่ในช่วง)</p>
         </GlassCard>
       </div>
 

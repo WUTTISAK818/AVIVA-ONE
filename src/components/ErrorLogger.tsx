@@ -3,8 +3,7 @@
 // ใช้ไล่หาเหตุการ crash ที่เกิดเฉพาะบางเครื่อง (best-effort, ไม่รบกวนผู้ใช้)
 import { useEffect } from "react";
 import { supabase } from "@/lib/supabase";
-
-const APP_VERSION = "5.85";
+import { APP_VERSION } from "@/lib/version";
 
 export default function ErrorLogger() {
   useEffect(() => {

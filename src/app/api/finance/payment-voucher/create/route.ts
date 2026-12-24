@@ -24,7 +24,8 @@ interface CreatePaymentVoucherRequest {
   approvedDate: string
   dailyPenaltyRate: number
   retentionRate: number
-  createdBy: string
+  /** @deprecated ไม่ใช้แล้ว — ผู้ส่งอ่านจาก token ที่ยืนยันแล้ว */
+  createdBy?: string
 }
 
 function getServiceClient() {
@@ -70,15 +71,18 @@ export async function POST(request: NextRequest) {
     )
 
     // Generate Payment Voucher Number
-    // Format: FIN-2569-XXXXX (FIN-YYYY-NNNNN)
+    // v8.30 (กรรมการตรวจ): ตาราง payment_vouchers บนฐานข้อมูลจริงยังไม่มีคอลัมน์ voucher_number
+    // จึงยังไม่ย้ายไปใช้ลำดับเลขกลาง (กันเผาเลขของชุด FIN) — รอ migration เพิ่มคอลัมน์ + ชุดเลขของตัวเอง
+    // แก้เฉพาะวันที่ให้เป็นเวลาไทย และนับทั้งปี (เดิม .eq กับ timestamp ได้ 0 เสมอ)
     const year = new Date().getFullYear() + 543 // Buddhist year
+    const yearStartBkk = `${new Date().getFullYear()}-01-01T00:00:00+07:00`
     const result = await supabase
       .from('payment_vouchers')
-      .select('id', { count: 'exact' })
-      .eq('created_at', new Date().toISOString().split('T')[0])
+      .select('id', { count: 'exact', head: true })
+      .gte('created_at', yearStartBkk)
 
-    const countToday = result.count || 0
-    const voucherNumber = `FIN-${year}-${String(countToday + 1).padStart(5, '0')}`
+    const countYear = result.count || 0
+    const voucherNumber = `FIN-${year}-${String(countYear + 1).padStart(5, '0')}`
 
     // Create Payment Voucher
     const { data: voucher, error: voucherError } = await supabase
@@ -102,7 +106,8 @@ export async function POST(request: NextRequest) {
 
         net_amount: paymentCalc.netAmount,
         status: 'draft',
-        submitted_by: body.createdBy,
+        // ผู้ส่ง = ผู้ใช้ที่ยืนยันตัวตนแล้วจาก token (ไม่เชื่อค่าจาก body)
+        submitted_by: user.id,
         submitted_at: new Date(),
 
         voucher_number: voucherNumber

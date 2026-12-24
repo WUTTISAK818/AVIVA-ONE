@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { verifyAuth } from "@/lib/api-auth";
+import { serverDb } from "@/lib/server-db";
 
 export async function POST(req: NextRequest) {
+  // อนุมัติได้เฉพาะผู้จัดการขึ้นไป · ผู้อนุมัติมาจาก token ไม่เชื่อ body
+  const { user, error: authError } = await verifyAuth(req, ["manager"]);
+  if (authError || !user) {
+    return NextResponse.json({ success: false, error: authError ?? "Unauthorized" }, { status: 403 });
+  }
   try {
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || "",
@@ -9,10 +16,15 @@ export async function POST(req: NextRequest) {
     );
 
     const body = await req.json();
-    const { activity_id, action, reason, user_id, user_name } = body;
+    const { activity_id, action, reason } = body;
+    const user_id: string = user.id;
+    const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const { data: dbUser } = await serverDb(token)
+      .from("users").select("full_name").eq("id", user_id).maybeSingle();
+    const user_name: string = dbUser?.full_name || user.email || "ผู้อนุมัติ";
 
     // Validate input
-    if (!activity_id || !action || !user_id) {
+    if (!activity_id || !action) {
       return NextResponse.json(
         { success: false, error: "Missing required fields" },
         { status: 400 }
@@ -98,6 +110,10 @@ export async function POST(req: NextRequest) {
 
 // GET approval history for an activity
 export async function GET(req: NextRequest) {
+  const { error: loginError } = await verifyAuth(req);
+  if (loginError) {
+    return NextResponse.json({ success: false, error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+  }
   try {
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || "",

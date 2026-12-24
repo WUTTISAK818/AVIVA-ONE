@@ -1,24 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { verifyAuth } from "@/lib/api-auth";
 export const dynamic = 'force-dynamic';
-
-async function verifyAuth(req: NextRequest) {
-  const authHeader = req.headers.get("Authorization");
-  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-  if (!token) return null;
-
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL || "",
-    process.env.SUPABASE_SERVICE_ROLE_KEY || ""
-  );
-  const { data: { user }, error } = await supabase.auth.getUser(token);
-  return error || !user ? null : user;
-}
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await verifyAuth(req);
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    // ล้างข้อมูลทั้งโครงการ — เฉพาะ admin/ceo/coo
+    const { error: authError } = await verifyAuth(req, ["admin", "ceo", "coo"]);
+    if (authError) return NextResponse.json({ error: authError }, { status: 403 });
 
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || "",

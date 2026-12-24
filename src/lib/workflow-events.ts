@@ -5,6 +5,7 @@
 // existing approval/construction flows without changing their behaviour.
 import { supabase } from "./supabase";
 import { calcSlaDueAt, getApproverRole } from "./approval-matrix";
+import { authFetch } from "./auth-fetch";
 
 const PROJECT_ID = "aaaaaaaa-0000-0000-0000-000000000001";
 
@@ -231,7 +232,7 @@ export async function notifyContractor(
 ): Promise<void> {
   if (!refCode) return;
   try {
-    await fetch("/api/notify/contractor", {
+    await authFetch("/api/notify/contractor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ref_code: refCode, status, detail }),

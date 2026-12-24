@@ -17,9 +17,10 @@ import ApprovalRouteBar from "@/components/ApprovalRouteBar";
 import ApprovalVerifyModal, { type VerifyLog } from "@/components/ApprovalVerifyModal";
 import WorkflowTimeline from "@/components/WorkflowTimeline";
 import { logWorkflowEvent, createWorkQueue, closeWorkQueue, notifyPush, notifyContractor, resolveApprovalQueue } from "@/lib/workflow-events";
-import { finalizeSale } from "@/lib/sales-finalize";
+import { finalizeSale, checkSaleReady } from "@/lib/sales-finalize";
 import { executeMergeRequest, parseMergeCodes, LEAD_MERGE_WORKFLOW } from "@/lib/lead-merge";
 import { thaiDateStr } from "@/lib/thai-date";
+import { countOpenDefects } from "@/lib/defects";
 import { broadcastCelebration } from "@/lib/celebrate";
 import LeadEditReviewPanel from "@/components/LeadEditReviewPanel";
 import { PAYMENT_RECEIPT_WORKFLOW, isPaymentChecker } from "@/lib/payment-receipt";
@@ -441,18 +442,38 @@ function ApprovalsContent() {
       return true;
     }
 
+    // v8.30: ปิดการขายต้องมีราคาตามสัญญา + วันโอนจริง — ตรวจก่อนบันทึกผลอนุมัติ
+    if (approved && log.workflow_type === "Contract_Approval" && log.source_record_id) {
+      const ready = await checkSaleReady(log.source_record_id);
+      if (!ready.ok) {
+        setProcessingId(null);
+        alert(`ยังอนุมัติปิดการขายไม่ได้: ${ready.reason}`);
+        return false;
+      }
+    }
+
     // CRITICAL: Check for open defects before approving (Phase 1 fix)
     // v8.13: ย้ายมาตรวจ "ก่อน" บันทึกผล — เดิมตรวจหลังบันทึก approval_logs เป็น Approved ไปแล้ว
     // ระบบจึงขึ้นว่า "ไม่สามารถอนุมัติ" ทั้งที่ใบถูกบันทึกเป็นอนุมัติแล้วจริง
     if (approved && log.workflow_type === "Installment_Review" && log.source_record_id) {
-      const { data: openDefects } = await supabase
-        .from("qc_defects")
-        .select("id")
-        .eq("contractor_installment_id", log.source_record_id)
-        .eq("status", "open");
-      if (openDefects && openDefects.length > 0) {
+      // v8.30: เดิมอ่านตาราง qc_defects (ไม่มีจริง) และไม่สนใจ error → ด่านนี้ไม่เคยบล็อก
+      // ตอนนี้นับจากตาราง defects ของบ้านหลังนั้น (ทุกแบบสถานะที่ยังเปิด) · ตรวจไม่ได้ = บล็อกไว้ก่อน
+      const { data: instRow, error: instErr } = await supabase
+        .from("contractor_installments")
+        .select("house_id")
+        .eq("id", log.source_record_id)
+        .maybeSingle();
+      const gate = instErr || !instRow?.house_id
+        ? { count: 0, error: true }
+        : await countOpenDefects(supabase, instRow.house_id as string);
+      if (gate.error) {
         setProcessingId(null);
-        alert(`ไม่สามารถอนุมัติ — มี ${openDefects.length} defects ที่ยังเปิดอยู่\nกรุณาปิด QC defects ทั้งหมดก่อนขอการอนุมัติ`);
+        alert("ตรวจสอบรายการ Defect ของบ้านหลังนี้ไม่สำเร็จ — ยังอนุมัติไม่ได้ กรุณาลองใหม่อีกครั้ง");
+        return false;
+      }
+      if (gate.count > 0) {
+        setProcessingId(null);
+        alert(`ไม่สามารถอนุมัติ — บ้านหลังนี้มี Defect ที่ยังเปิดอยู่ ${gate.count} รายการ\nกรุณาปิด Defect ทั้งหมดก่อนอนุมัติงวดงาน`);
         return false;
       }
     }
@@ -806,6 +827,7 @@ function ApprovalsContent() {
       if (approved && log.source_record_id) {
         // Group C: อนุมัติแล้วจึง "ปิดการขายจริง" — รับรู้รายได้ + บ้าน sold + lead=Closed Deal
         const fin = await finalizeSale(log.source_record_id, byName);
+        if (!fin.ok) alert(`บันทึกอนุมัติแล้ว แต่ปิดการขายไม่สำเร็จ: ${fin.reason ?? "ไม่ทราบสาเหตุ"} — ตรวจข้อมูลลูกค้าแล้วแจ้งฝ่ายขาย`);
         await closeWorkQueue(log.source_record_id, "sales_ai", byName);
         await logWorkflowEvent({
           workflowType: "Contract_Approval",
@@ -818,7 +840,7 @@ function ApprovalsContent() {
           actorRole: user.isAdmin ? "admin" : "sales_ai",
           amount: fin.amount ?? log.amount ?? null,
         });
-        broadcastCelebration({ event: "transfer", customerName: fin.customerName, plotNumber: fin.plot, amount: fin.amount, salesPerson: byName, byUserId: user.id });
+        if (fin.ok) broadcastCelebration({ event: "transfer", customerName: fin.customerName, plotNumber: fin.plot, amount: fin.amount, salesPerson: byName, byUserId: user.id });
       } else if (!approved && log.source_record_id) {
         // ปฏิเสธปิดการขาย → คืนสถานะเป็น "อนุมัติสินเชื่อ" (ขั้นก่อนปิด) ไม่รับรู้รายได้
         await supabase.from("leads").update({ status: "Loan Approved" }).eq("id", log.source_record_id);

@@ -1,14 +1,24 @@
 import { getSupabase } from '@/lib/supabase'
 import { NextRequest, NextResponse } from 'next/server'
+import { verifyAuth } from '@/lib/api-auth'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
+  const { user, error: authError } = await verifyAuth(req)
+  if (authError || !user) {
+    return NextResponse.json({ error: authError ?? 'Unauthorized', ok: false }, { status: 401 })
+  }
   try {
     const sb = getSupabase()
     const { searchParams } = new URL(req.url)
 
     const staff_id = searchParams.get('staff_id')
+    // ดูบันทึกของคนอื่น/ทั้งทีม ต้องเป็นผู้จัดการขึ้นไป
+    if (staff_id !== user.id) {
+      const { error: roleError } = await verifyAuth(req, ['manager'])
+      if (roleError) return NextResponse.json({ error: roleError, ok: false }, { status: 403 })
+    }
     const from = searchParams.get('from')
     const to = searchParams.get('to')
     const limit = parseInt(searchParams.get('limit') || '100')
@@ -34,6 +44,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const { user, error: authError } = await verifyAuth(req)
+  if (authError || !user) {
+    return NextResponse.json({ error: authError ?? 'Unauthorized', ok: false }, { status: 401 })
+  }
   try {
     const sb = getSupabase()
     const body = await req.json()
@@ -52,6 +66,11 @@ export async function POST(req: NextRequest) {
 
     if (!staff_id || !log_date) {
       return NextResponse.json({ error: 'Missing staff_id or log_date', ok: false }, { status: 400 })
+    }
+
+    // บันทึกได้เฉพาะของตัวเอง
+    if (staff_id !== user.id) {
+      return NextResponse.json({ error: 'Forbidden', ok: false }, { status: 403 })
     }
 
     if (activities_calls === undefined || activities_visits === undefined || activities_meetings === undefined) {
@@ -94,14 +113,24 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const { user, error: authError } = await verifyAuth(req)
+  if (authError || !user) {
+    return NextResponse.json({ error: authError ?? 'Unauthorized', ok: false }, { status: 401 })
+  }
   try {
     const sb = getSupabase()
     const body = await req.json()
 
-    const { staff_id, log_date, ...updates } = body
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { staff_id, log_date, id: _id, ...updates } = body
 
     if (!staff_id || !log_date) {
       return NextResponse.json({ error: 'Missing staff_id or log_date', ok: false }, { status: 400 })
+    }
+
+    // แก้ได้เฉพาะของตัวเอง
+    if (staff_id !== user.id) {
+      return NextResponse.json({ error: 'Forbidden', ok: false }, { status: 403 })
     }
 
     const { data: existingLog, error: fetchErr } = await sb

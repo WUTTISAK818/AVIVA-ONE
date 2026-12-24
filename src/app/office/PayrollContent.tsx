@@ -68,6 +68,8 @@ export default function PayrollContent() {
   useEffect(() => {
     try { sessionStorage.setItem("aviva_special_incomes", JSON.stringify(specialIncomes)); } catch { /* ignore */ }
   }, [specialIncomes]);
+  // รายได้พิเศษเป็นตัวเลขเงิน — ผ่าน parseAmountOrZero (รองรับ "1,000") ปัดทศนิยม 2 ตำแหน่ง · ค่าผิดรูป/ติดลบ = 0
+  const specialOf = (id: string) => Math.round((parseAmountOrZero(specialIncomes[id]) ?? 0) * 100) / 100;
 
   useEffect(() => {
     supabase.from("employees").select("*").eq("status", "active")
@@ -97,7 +99,7 @@ export default function PayrollContent() {
   };
 
   const calcPayroll = (emp: Employee): PayrollEmployee => {
-    const special = parseFloat(specialIncomes[emp.id] ?? "0") || 0;
+    const special = specialOf(emp.id);
     const commission = calcCommission(emp);
     const sso = calcSSO(emp.base_salary);
     const gross = emp.base_salary + commission + special;
@@ -108,7 +110,7 @@ export default function PayrollContent() {
   const totalNetPayroll = employees.reduce((sum, emp) => sum + (calcPayroll(emp).net ?? 0), 0);
 
   const printPayslip = (pr: PayrollEmployee) => {
-    const special = parseFloat(specialIncomes[pr.id] ?? "0") || 0;
+    const special = specialOf(pr.id);
     const monthDisplay = new Date(month + "-01").toLocaleDateString("th-TH", { month: "long", year: "numeric" });
     const html = `<!DOCTYPE html><html lang="th"><head><meta charset="UTF-8">
       <title>สลิปเงินเดือน — ${pr.full_name}</title>
@@ -265,10 +267,10 @@ export default function PayrollContent() {
                   <span className="text-green-400">+฿{(payslipEmp.commission_amount ?? 0).toLocaleString("th-TH")}</span>
                 </div>
               )}
-              {(specialIncomes[payslipEmp.id] && parseFloat(specialIncomes[payslipEmp.id]) > 0) && (
+              {specialOf(payslipEmp.id) > 0 && (
                 <div className="flex justify-between">
                   <span className="text-aviva-secondary">รายได้พิเศษ</span>
-                  <span className="text-green-400">+฿{parseFloat(specialIncomes[payslipEmp.id]).toLocaleString("th-TH")}</span>
+                  <span className="text-green-400">+฿{specialOf(payslipEmp.id).toLocaleString("th-TH")}</span>
                 </div>
               )}
               <div className="flex justify-between text-red-400">

@@ -1,5 +1,7 @@
 import { getSupabase } from '@/lib/supabase'
 import { NextRequest, NextResponse } from 'next/server'
+import { verifyAuth } from '@/lib/api-auth'
+import { serverDb } from '@/lib/server-db'
 
 export const dynamic = 'force-dynamic'
 
@@ -7,6 +9,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { error: authError } = await verifyAuth(req)
+  if (authError) return NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ', ok: false }, { status: 401 })
   try {
     const sb = getSupabase()
     const { id: installmentId } = await params
@@ -44,9 +48,16 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  // ผู้ตรวจ/ผู้อนุมัติ/ผู้ตีกลับ มาจาก token เท่านั้น ไม่เชื่อชื่อใน body
+  const { user, error: authError } = await verifyAuth(req)
+  if (authError || !user) return NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ', ok: false }, { status: 401 })
   try {
     const sb = getSupabase()
     const body = await req.json()
+    const userAuthHeader = req.headers.get('Authorization') || ''
+    const { data: actorRow } = await serverDb(userAuthHeader.replace(/^Bearer\s+/i, ''))
+      .from('users').select('full_name').eq('id', user.id).maybeSingle()
+    const actorName: string = actorRow?.full_name || user.email || user.id
     const { id: installmentId } = await params
 
     const {
@@ -54,7 +65,6 @@ export async function POST(
       action,
       photo_url_before,
       photo_url_after,
-      inspected_by,
       approval_notes,
       owner_signed_by,
       next_stage,
@@ -74,27 +84,21 @@ export async function POST(
     }
 
     if (action === 'inspect') {
-      if (!inspected_by) {
-        return NextResponse.json({ error: 'Missing inspected_by', ok: false }, { status: 400 })
-      }
       signoffData = {
         ...signoffData,
-        inspected_by,
+        inspected_by: actorName,
         inspected_at: new Date().toISOString(),
         photo_url_before: photo_url_before || null,
         photo_url_after: photo_url_after || null,
         all_items_passed: body.all_items_passed || false,
       }
     } else if (action === 'approve') {
-      if (!body.approved_by) {
-        return NextResponse.json({ error: 'Missing approved_by', ok: false }, { status: 400 })
-      }
       if (!approval_notes) {
         return NextResponse.json({ error: 'Missing approval_notes', ok: false }, { status: 400 })
       }
       signoffData = {
         ...signoffData,
-        approved_by: body.approved_by,
+        approved_by: actorName,
         approved_at: new Date().toISOString(),
         approval_notes,
       }
@@ -104,7 +108,7 @@ export async function POST(
       }
       signoffData = {
         ...signoffData,
-        rejected_by: body.rejected_by,
+        rejected_by: actorName,
         rejected_at: new Date().toISOString(),
         rejected_reason: body.rejected_reason
       }
@@ -164,7 +168,7 @@ export async function POST(
               )
 
               // Call payment voucher creation API using user's own auth token
-              const userAuthToken = req.headers.get('Authorization') || '';
+              const userAuthToken = userAuthHeader;
               const paymentResponse = await fetch(
                 `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/finance/payment-voucher/create`,
                 {
@@ -184,7 +188,7 @@ export async function POST(
                     approvedDate: new Date().toISOString(),
                     dailyPenaltyRate: contract.daily_penalty_rate,
                     retentionRate: contract.retention_rate,
-                    createdBy: body.approved_by
+                    createdBy: actorName
                   })
                 }
               )
@@ -222,13 +226,14 @@ export async function POST(
               projectName: 'AVIVA Private',
               houseNumber: house.house_number,
               stageName: progress.current_stage,
-              ...(action === 'reject' && { reason: body.rejected_reason, engineerName: body.rejected_by })
+              ...(action === 'reject' && { reason: body.rejected_reason, engineerName: actorName })
             }
           }
 
+          // ส่ง token ผู้ใช้ต่อ เพราะ /api/notify/contractor ตรวจล็อกอินแล้ว
           await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/notify/contractor`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', Authorization: userAuthHeader },
             body: JSON.stringify(notifyData)
           })
         }

@@ -1,6 +1,6 @@
 import { supabase } from "@/lib/supabase";
 
-export type DocPrefix = "FIN" | "PO" | "PR" | "INST" | "DOC" | "LEAVE" | "BOOK" | "CONTRACT" | "MKTG" | "WR";
+export type DocPrefix = "FIN" | "PO" | "PR" | "INST" | "DOC" | "LEAVE" | "BOOK" | "CONTRACT" | "MKTG" | "WR" | "RCV";
 
 const PREFIX_TO_WORKFLOW: Record<DocPrefix, string> = {
   FIN:      "Finance_Approval",
@@ -13,6 +13,7 @@ const PREFIX_TO_WORKFLOW: Record<DocPrefix, string> = {
   CONTRACT: "Contract_Approval",
   MKTG:     "Marketing_Budget",
   WR:       "Warranty_Claim",
+  RCV:      "Payment_Receipt",
 };
 
 /** Generates sequential doc numbers like FIN-6906-009 (PREFIX-ปปดด-ลำดับ พ.ศ. + เดือน + ลำดับ3หลัก, reset รายเดือน) via atomic RPC with count-based fallback */

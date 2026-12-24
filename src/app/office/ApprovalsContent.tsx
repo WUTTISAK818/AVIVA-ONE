@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PAYMENT_RECEIPT_WORKFLOW } from "@/lib/payment-receipt";
 import {
   TrendingUp, TrendingDown, DollarSign, Plus, X, Clock, ClipboardCheck,
   Receipt, FileText, Users, Phone, Briefcase, AlertCircle, Megaphone,
@@ -94,6 +95,12 @@ export default function ApprovalsContent() {
     setSaving(true);
     const log = logs.find(l => l.approval_id === id);
 
+    if (log?.workflow_type === PAYMENT_RECEIPT_WORKFLOW) {
+      setSaving(false);
+      setToast({ msg: "ใบแจ้งรับเงินงวดตรวจได้ที่หน้า 'อนุมัติ' โดยผู้ตรวจเงินเข้าเท่านั้น", type: "info" });
+      return;
+    }
+
     // Maker-checker: block approving your own submission
     if (log && user?.full_name && log.source_doc_index.includes(`โดย ${user.full_name}`)) {
       setSaving(false);
@@ -176,6 +183,12 @@ export default function ApprovalsContent() {
   const handleReject = async (id: string, commentArg?: string) => {
     setSaving(true);
     const log = logs.find(l => l.approval_id === id);
+
+    if (log?.workflow_type === PAYMENT_RECEIPT_WORKFLOW) {
+      setSaving(false);
+      setToast({ msg: "ใบแจ้งรับเงินงวดตรวจได้ที่หน้า 'อนุมัติ' โดยผู้ตรวจเงินเข้าเท่านั้น", type: "info" });
+      return;
+    }
 
     // Maker-checker: block rejecting your own submission
     if (log && user?.full_name && log.source_doc_index.includes(`โดย ${user.full_name}`)) {

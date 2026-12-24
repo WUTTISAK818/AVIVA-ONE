@@ -7,6 +7,7 @@ import clsx from "clsx";
 import Link from "next/link";
 import { CheckCircle2, Circle, Loader2, Paperclip, Printer, CalendarPlus, ExternalLink, Clock } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { toSignedUrl } from "@/lib/storage";
 import { useCurrentUser } from "@/lib/user-context";
 import { normalizeDateInput, thaiDateStr } from "@/lib/thai-date";
 import { thaiDbError } from "@/lib/db-errors";
@@ -171,10 +172,12 @@ export default function BookingFlowCard({
                   </div>
                 )}
                 {s.key === "slip" && s.state === "done" && facts?.lead.deposit_slip_url && (
-                  <a href={facts.lead.deposit_slip_url} target="_blank" rel="noreferrer"
+                  // bucket document-attachments เป็นแบบส่วนตัว — ลิงก์สาธารณะขึ้น "Bucket not found" ต้องเปิดด้วย signed URL (v8.29)
+                  <button type="button"
+                    onClick={async () => { const u = await toSignedUrl(facts.lead.deposit_slip_url); if (u) window.open(u, "_blank", "noopener"); }}
                     className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-aviva-gold font-semibold">
                     <Paperclip size={11} /> ดูหลักฐานการรับเงิน
-                  </a>
+                  </button>
                 )}
               </div>
             </div>

@@ -22,6 +22,9 @@ import { executeMergeRequest, parseMergeCodes, LEAD_MERGE_WORKFLOW } from "@/lib
 import { thaiDateStr } from "@/lib/thai-date";
 import { broadcastCelebration } from "@/lib/celebrate";
 import LeadEditReviewPanel from "@/components/LeadEditReviewPanel";
+import { PAYMENT_RECEIPT_WORKFLOW, isPaymentChecker } from "@/lib/payment-receipt";
+import { authFetch } from "@/lib/auth-fetch";
+import { toSignedUrl } from "@/lib/storage";
 
 const PROJECT_ID = "aaaaaaaa-0000-0000-0000-000000000001";
 
@@ -115,6 +118,7 @@ const WORKFLOW_LABELS: Record<string, string> = {
   Booking_Deposit:    "เงินจอง",
   Contract_Approval:  "สัญญา",
   Lead_Merge:         "รวมลูกค้าซ้ำ",
+  Payment_Receipt:    "ตรวจเงินเข้า",
 };
 
 // รองรับสถานะที่บันทึกมาแบบตัวพิมพ์เล็ก/ใหญ่ปนกัน (ข้อมูลเก่าบางชุดเป็น pending/approved)
@@ -132,6 +136,7 @@ const SOURCE_TABLE: Record<string, string> = {
   Installment_Review: "contractor_installments",
   Booking_Deposit:    "leads",
   Contract_Approval:  "leads",
+  Payment_Receipt:    "customer_installments",
 };
 
 const str = (v: unknown): string | undefined =>
@@ -307,6 +312,15 @@ function SourceDetail({ log }: { log: ApprovalLog }) {
         <DetailRow label="ผู้ตั้งงวด" value={str(row.created_by_name)} />
         <DetailRow label="หมายเหตุช่าง" value={str(row.contractor_notes)} />
       </>}
+      {wt === PAYMENT_RECEIPT_WORKFLOW && <>
+        <DetailRow label="งวด" value={str(row.name)} />
+        <DetailRow label="ยอด" value={baht(row.amount)} />
+        <DetailRow label="วันที่ลูกค้าโอน" value={str(row.transfer_date)} />
+        <DetailRow label="เลขอ้างอิง" value={str(row.transfer_ref)} />
+        <DetailRow label="แจ้งโดย" value={str(row.reported_by)} />
+        <DetailRow label="สถานะงวด" value={row.status === "pending_verify" ? "รอตรวจเงินเข้า" : str(row.status)} />
+        {typeof row.slip_url === "string" && row.slip_url && <SignedLink url={row.slip_url} label="เปิดสลิปโอนเงิน" />}
+      </>}
       {(wt === "Booking_Deposit" || wt === "Contract_Approval") && <>
         <DetailRow label="ลูกค้า" value={str(row.customer_name)} />
         <DetailRow label="แปลง" value={str(row.plot_number)} />
@@ -319,6 +333,18 @@ function SourceDetail({ log }: { log: ApprovalLog }) {
         <AmountWarnings row={row} logAmount={log.amount} />
       </>}
     </div>
+  );
+}
+
+// เปิดไฟล์ใน bucket ส่วนตัวด้วย signed URL (ลิงก์สาธารณะเปิดไม่ได้ — "Bucket not found")
+function SignedLink({ url, label }: { url: string; label: string }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button type="button" disabled={busy}
+      onClick={async (e) => { e.stopPropagation(); setBusy(true); const u = await toSignedUrl(url); setBusy(false); if (u) window.open(u, "_blank", "noopener"); }}
+      className="flex items-center gap-1.5 text-xs text-aviva-gold underline pt-1 disabled:opacity-50">
+      <FileText size={12} /> {busy ? "กำลังเปิด..." : label}
+    </button>
   );
 }
 
@@ -386,6 +412,34 @@ function ApprovalsContent() {
     setProcessingId(log.id);
     const action = approved ? "Approved" : "Rejected";
     const note = commentArg ?? notes[log.id] ?? null;
+
+    // v8.29 — ใบแจ้งรับเงินงวด: ยืนยัน/ตีกลับที่ server (ลงรายการเงิน + JV พร้อมกัน ถ้าไม่ผ่านจะไม่ยืนยัน)
+    if (log.workflow_type === PAYMENT_RECEIPT_WORKFLOW) {
+      if (!isPaymentChecker(user.role)) {
+        setProcessingId(null);
+        alert("ใบแจ้งรับเงินตรวจได้เฉพาะผู้ตรวจเงินเข้า");
+        return false;
+      }
+      if (!approved && !(note ?? "").trim()) {
+        setProcessingId(null);
+        alert("ใส่เหตุผลที่ตีกลับก่อน");
+        return false;
+      }
+      const res = await authFetch("/api/payments/verify", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approvalId: log.id, action: approved ? "approve" : "reject", reason: note ?? "" }),
+      }).catch(() => null);
+      const out = res ? await res.json().catch(() => ({})) as { error?: string } : { error: "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง" };
+      setProcessingId(null);
+      setDetail(null);
+      if (!res || !res.ok) {
+        alert(out.error ?? "ทำรายการไม่สำเร็จ");
+        fetchLogs();
+        return false;
+      }
+      fetchLogs();
+      return true;
+    }
 
     // CRITICAL: Check for open defects before approving (Phase 1 fix)
     // v8.13: ย้ายมาตรวจ "ก่อน" บันทึกผล — เดิมตรวจหลังบันทึก approval_logs เป็น Approved ไปแล้ว
@@ -995,7 +1049,7 @@ function ApprovalsContent() {
             const Icon = cfg.icon;
             const isExpanded = expandedId === log.id;
             const isPending = normAction(log.action_taken) === "Pending";
-            const canAct = isPending && (user?.isManager || user?.isAdmin);
+            const canAct = isPending && (log.workflow_type === PAYMENT_RECEIPT_WORKFLOW ? isPaymentChecker(user?.role) : (user?.isManager || user?.isAdmin));
 
             return (
               <GlassCard key={log.id} dataFocus={log.source_record_id ?? log.id} className={clsx("p-3 border", cfg.border)}>
@@ -1116,7 +1170,7 @@ function ApprovalsContent() {
       {detail && (() => {
         // เรื่องที่ตัดสินไปแล้วเปิดดูได้ แต่กดอนุมัติ/ปฏิเสธซ้ำไม่ได้
         const decided = normAction(detail.action_taken) !== "Pending";
-        const canActNow = !decided && (user?.isManager || user?.isAdmin);
+        const canActNow = !decided && (detail.workflow_type === PAYMENT_RECEIPT_WORKFLOW ? isPaymentChecker(user?.role) : (user?.isManager || user?.isAdmin));
         const outcome = ACTION_CONFIG[normAction(detail.action_taken)] ?? ACTION_CONFIG.Pending;
         return (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm" role="presentation">

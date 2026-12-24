@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { thaiDateOf } from "@/lib/thai-date";
+import { parseAmountOrZero } from "@/lib/money";
+
+/** แปลงยอดเงินจาก DB ให้ปลอดภัย (ค่าผิดรูป/ติดลบ = 0) ปัดทศนิยม 2 ตำแหน่ง */
+const money = (v: unknown): number => Math.round((parseAmountOrZero(v as string | number | null | undefined) ?? 0) * 100) / 100;
 
 export const dynamic = 'force-dynamic';
 
@@ -159,7 +163,7 @@ export async function GET(request: NextRequest) {
       });
 
       weekVouchers.forEach((v) => {
-        weekOutflow += parseFloat(v.net_amount as any) || 0;
+        weekOutflow += money(v.net_amount);
       });
 
       // Calculate inflows from closed deals
@@ -171,9 +175,9 @@ export async function GET(request: NextRequest) {
         });
 
         weekDeals.forEach((d) => {
-          const housePrice = parseFloat((d.house as any)?.house_price as any) || 0;
+          const housePrice = money((d.house as any)?.house_price);
           // Assume 50% payment on closing
-          weekInflow += housePrice * 0.5;
+          weekInflow += Math.round(housePrice * 0.5 * 100) / 100;
         });
       }
 

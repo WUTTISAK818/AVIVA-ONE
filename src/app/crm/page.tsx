@@ -1296,11 +1296,14 @@ export default function CRMPage() {
       if (bd !== (editingLead.booking_date ?? null)) backfillDates.booking_date = bd;
       if (td !== (editingLead.transfer_date ?? null)) backfillDates.transfer_date = td;
     }
+    // v8.30: ใช้วันที่กรอกในฟอร์มก่อน (เดิมถูกทับด้วยค่าเก่า/วันนี้) · วันนี้ที่ใส่แทนต้องแจ้งให้เห็น
+    //        "Closed Deal" ไม่ใส่วันโอนแทนแล้ว — ปิดการขายต้องมีวันโอนจริง
+    let autoFilledToday = false;
     if (editingLead && form.status !== editingLead.status) {
-      if (form.status === "Booking") { statusDates.booking_date = editingLead.booking_date ?? today; statusDates.booking_by = byName; }
-      if (form.status === "Closed Deal") { statusDates.transfer_date = editingLead.transfer_date ?? today; statusDates.transfer_by = byName; }
-      if (form.status === "Contract") { statusDates.contract_signed_date = editingLead.contract_signed_date ?? today; }
-      if (form.status === "Loan Approved") { statusDates.loan_approved_date = editingLead.loan_approved_date ?? today; }
+      if (form.status === "Booking") { statusDates.booking_date = editingLead.booking_date ?? today; statusDates.booking_by = byName; if (!editingLead.booking_date && !backfillDates.booking_date) autoFilledToday = true; }
+      if (form.status === "Closed Deal") { const td = normalizeDateInput(form.transfer_date) ?? editingLead.transfer_date ?? null; if (td) statusDates.transfer_date = td; statusDates.transfer_by = byName; }
+      if (form.status === "Contract") { const cd = normalizeDateInput(form.contract_signed_date) ?? editingLead.contract_signed_date ?? null; statusDates.contract_signed_date = cd ?? today; if (!cd) autoFilledToday = true; }
+      if (form.status === "Loan Approved") { const ld = normalizeDateInput(form.loan_approved_date) ?? editingLead.loan_approved_date ?? null; statusDates.loan_approved_date = ld ?? today; if (!ld) autoFilledToday = true; }
     }
     const addrParts = [form.addr_detail, form.addr_tambon && `ต.${form.addr_tambon}`, form.addr_amphoe && `อ.${form.addr_amphoe}`, form.addr_province && `จ.${form.addr_province}`, form.addr_zipcode].filter(Boolean).join(" ").trim();
     const addrFields = {
@@ -1380,8 +1383,13 @@ export default function CRMPage() {
             await createNotification({ type: "approval", title: `รออนุมัติเงินจอง — ${form.customer_name}`, message: `${docNum} · แปลง ${effectivePlot}${depositAmount ? ` · เงินจอง ฿${depositAmount.toLocaleString("th-TH")}` : ""}${bookAmount ? ` (ราคาขาย ฿${bookAmount.toLocaleString("th-TH")})` : ""}`, from_dept: "ฝ่ายขาย", to_dept: "ผู้บริหาร", record_id: editingLead.id });
             // แจ้งพนักงานที่มีลูกค้าสนใจแปลงนี้อยู่ ให้กลับไปเสนอแปลงอื่น (กันลูกค้าลอยหาย)
             await alertOthersInterestedInPlot({ plotNumber: effectivePlot, bookedLeadId: editingLead.id, bookedCustomerName: form.customer_name, byName }).catch(() => {});
-          } else if (editingLead.status === "Booking" && !["Booking", "Contract", "Loan Approved"].includes(form.status)) {
-            await supabase.from("houses").update({ status: "available" }).eq("project_id", PROJECT_ID).eq("plot_number", effectivePlot);
+          } else if (BOOKING_STATUSES.includes(editingLead.status as LeadStatus) && editingLead.status !== "Closed Deal" && !BOOKING_STATUSES.includes(form.status)) {
+            // v8.30: คืนแปลงทุกกรณีที่ออกจากสถานะกันแปลง (เดิมเฉพาะ "จอง" — ทำสัญญา/อนุมัติสินเชื่อที่ยกเลิกแล้วแปลงค้าง reserved)
+            await supabase.from("houses").update({
+              status: "available", sale_status_at: thaiDateStr(),
+              sale_status_by: user?.full_name ?? user?.email ?? null,
+              sale_status_note: `คืนแปลงเป็นว่าง — ${form.customer_name} เปลี่ยนสถานะเป็น ${form.status}`,
+            }).eq("project_id", PROJECT_ID).eq("plot_number", effectivePlot);
           }
         }
         const amt = parseAmount(form.contract_price) ?? parseAmount(form.budget);
@@ -1435,6 +1443,7 @@ export default function CRMPage() {
     setShowModal(false);
     setEditingLead(null);
     setForm(emptyForm);
+    if (autoFilledToday) setToast({ msg: "ระบบใส่วันนี้ให้ — ถ้าไม่ใช่วันจริงแก้ในฟอร์ม", type: "info" });
     fetchLeads(dateStart, dateEnd, leadsLimit);
   };
 
@@ -1556,6 +1565,19 @@ export default function CRMPage() {
       setToast({ msg: "ลูกค้าที่โอนแล้ว เปลี่ยนสถานะได้เฉพาะฝ่ายบริหาร — ถ้าต้องจัดข้อมูลให้ถูก ให้แจ้งผู้บริหารเปิดสิทธิ์แก้ไขรายนี้ให้ก่อน", type: "error" });
       return;
     }
+    // v8.30: "จอง" จากปุ่มลัดต้องผ่านฟอร์ม — กรอกเงินจองแล้วส่งอนุมัติ Booking_Deposit
+    // (เดิมบันทึกตรง ข้ามใบขออนุมัติเงินจอง)
+    if (newStatus === "Booking" && lead.status !== "Booking") {
+      if (lead.status === "Closed Deal" && !(user?.isManager) && !editUnlocked(lead) && !activeReqFor(lead)) {
+        openEdit(lead, { stopPropagation: () => {} } as React.MouseEvent); // แสดงข้อความล็อกของฟอร์มเอง
+        return;
+      }
+      setSelectedLead(null);
+      openEdit(lead, { stopPropagation: () => {} } as React.MouseEvent);
+      setForm((f) => ({ ...f, status: "Booking" }));
+      setToast({ msg: "กรอกเงินจองในฟอร์มเพื่อส่งอนุมัติ", type: "info" });
+      return;
+    }
     if (statusUnlocked && !window.confirm(
       `ลูกค้ารายนี้ขึ้นว่า "โอนแล้ว" อยู่\n\n` +
       `การย้ายสถานะไปเป็น "${STATUS_TH[newStatus] ?? newStatus}" จะทำให้ยอดโอนที่รายงานผู้บริหารเปลี่ยนไปด้วย\n` +
@@ -1580,7 +1602,12 @@ export default function CRMPage() {
 
     // Group C: ปิดการขายต้องผ่านการอนุมัติก่อน — ส่งคำขอ ไม่รับรู้รายได้/ไม่เลื่อนเป็น Closed Deal ทันที
     if (newStatus === "Closed Deal" && lead.status !== "Closed Deal") {
-      const amt = lead.contract_price ?? lead.budget ?? null;
+      // v8.30: ขอปิดการขายต้องมีราคาตามสัญญา + วันโอนจริง — ห้ามใช้งบประมาณ/วันนี้แทน
+      if (!(Number(lead.contract_price ?? 0) > 0) || !lead.transfer_date) {
+        setToast({ msg: "กรอกราคาตามสัญญาและวันโอนจริงก่อนขอปิดการขาย", type: "error" });
+        return;
+      }
+      const amt = Number(lead.contract_price);
       const docNum = await generateDocNumber("CONTRACT");
       const { error: apErr } = await supabase.from("approval_logs").insert({
         workflow_type: "Contract_Approval",
@@ -1603,11 +1630,21 @@ export default function CRMPage() {
     }
 
     const upd: Record<string, unknown> = { status: newStatus, ai_score: computeAiScore(newStatus, lead.budget ?? 0, !!lead.next_follow_up_date), updated_at: new Date().toISOString() };
-    if (newStatus === "Booking" && lead.status !== "Booking") { upd.booking_date = lead.booking_date ?? today; upd.booking_by = byName; }
-    if (newStatus === "Closed Deal" && lead.status !== "Closed Deal") { upd.transfer_date = lead.transfer_date ?? today; upd.transfer_by = byName; }
-    if (newStatus === "Contract" && lead.status !== "Contract") { upd.contract_signed_date = lead.contract_signed_date ?? today; }
-    if (newStatus === "Loan Approved" && lead.status !== "Loan Approved") { upd.loan_approved_date = lead.loan_approved_date ?? today; }
-    await supabase.from("leads").update(upd).eq("id", lead.id);
+    // v8.30: วันที่ว่างยังใส่ "วันนี้" ให้ (รอเจ้าของตัดสินนโยบาย) แต่ต้องแจ้งให้เห็น ไม่ใส่เงียบ
+    // "Closed Deal" ไม่ใส่วันโอนแทนแล้ว — การปิดการขายต้องมีวันโอนจริง (และไปไม่ถึงตรงนี้อยู่แล้ว)
+    let autoFilledToday = false;
+    if (newStatus === "Booking" && lead.status !== "Booking") { upd.booking_date = lead.booking_date ?? today; upd.booking_by = byName; if (!lead.booking_date) autoFilledToday = true; }
+    if (newStatus === "Closed Deal" && lead.status !== "Closed Deal") { if (lead.transfer_date) upd.transfer_date = lead.transfer_date; upd.transfer_by = byName; }
+    if (newStatus === "Contract" && lead.status !== "Contract") { upd.contract_signed_date = lead.contract_signed_date ?? today; if (!lead.contract_signed_date) autoFilledToday = true; }
+    if (newStatus === "Loan Approved" && lead.status !== "Loan Approved") { upd.loan_approved_date = lead.loan_approved_date ?? today; if (!lead.loan_approved_date) autoFilledToday = true; }
+    // v8.30: เดิมไม่ดู error — บันทึกพลาด (เช่น แปลงซ้ำ) แต่ยังกันแปลง/แจ้งสำเร็จ/ฉลองต่อ
+    const { error: updErr } = await supabase.from("leads").update(upd).eq("id", lead.id);
+    if (updErr) {
+      const dup = updErr.code === "23505" || /uq_leads_active_plot|duplicate key/i.test(updErr.message);
+      setToast({ msg: dup ? `แปลง ${lead.plot_number ?? ""} ถูกจอง/ทำสัญญาโดยลูกค้ารายอื่นแล้ว — จองซ้ำไม่ได้` : "เปลี่ยนสถานะไม่สำเร็จ: " + updErr.message, type: "error" });
+      return;
+    }
+    if (autoFilledToday) setToast({ msg: "ระบบใส่วันนี้ให้ — ถ้าไม่ใช่วันจริงแก้ในฟอร์ม", type: "info" });
     if (lead.plot_number) {
       if (BOOKING_STATUSES.includes(newStatus) && newStatus !== "Closed Deal") {
         await supabase.from("houses").update({
@@ -1657,40 +1694,25 @@ export default function CRMPage() {
       if (newStatus === "Loan Approved") {
         celebrate({ event: "loan", customerName: lead.customer_name, plotNumber: lead.plot_number ?? null, amount: lead.contract_price ?? lead.budget ?? null, salesPerson: byName });
       }
-      if (newStatus === "Closed Deal") {
-        celebrate({ event: "transfer", customerName: lead.customer_name, plotNumber: lead.plot_number ?? null, amount: lead.contract_price ?? lead.budget ?? null, salesPerson: byName });
-        await recordTransfer(lead.plot_number ?? null, lead.customer_name, lead.contract_price ?? lead.budget ?? null, lead.transfer_date, lead.contract_signed_date);
-        await closeWorkQueue(lead.id, "sales_ai", byName); // ปิดงานติดตามค้างเมื่อปิดดีล (กัน orphan)
-        const docNum = await generateDocNumber("CONTRACT");
-        // วงเงินในใบขออนุมัติต้องเป็น "ราคาขายที่ตกลง" ไม่ใช่ "งบประมาณที่ลูกค้าตั้งไว้"
-        // เดิมใช้ budget ซึ่งลูกค้า 104 จาก 355 รายบันทึกไว้เป็นหลักล้าน (เช่น 4.5)
-        // ทำให้ใบขออนุมัติขึ้นวงเงิน ฿4.50 แล้วหลุดไปเข้าชั้นอนุมัติที่ต่ำเกินจริง
-        const approvalAmount = lead.contract_price ?? lead.budget ?? null;
-        await supabase.from("approval_logs").insert({
-          workflow_type: "Contract_Approval",
-          source_doc_index: `${docNum} | ${lead.customer_name}${lead.plot_number ? ` แปลง ${lead.plot_number}` : ""} | โดย ${user?.full_name ?? user?.email ?? "Unknown"}`,
-          submitted_by_user_id: user?.id ?? null,
-          source_record_id: lead.id,
-          current_approver_role: "manager",
-          action_taken: "Pending",
-          amount: approvalAmount,
-          sla_due_at: calcSlaDueAt("Contract_Approval"),
-          assigned_to_name: "ผู้จัดการ",
-        });
-        await submitApprovalQueue({ workflowType: "Contract_Approval", sourceRecordId: lead.id, docIndex: docNum, title: `อนุมัติสัญญา: ${lead.customer_name}`, amount: approvalAmount, actorName: byName, actorRole: "sales" });
-        await createNotification({ type: "approval", title: `รออนุมัติสัญญา — ${lead.customer_name}`, message: `${docNum}${lead.plot_number ? ` · แปลง ${lead.plot_number}` : ""}`, from_dept: "ฝ่ายขาย", to_dept: "ผู้บริหาร", record_id: lead.id });
-      }
+      // (v8.30) สาขา "Closed Deal" ตรงนี้ถูกลบ — ไปไม่ถึง เพราะการขอปิดการขายคืนค่าออกไปก่อนแล้วด้านบน
     }
     setSelectedLead(null);
     fetchLeads(dateStart, dateEnd, leadsLimit);
   };
 
   const exportCSV = () => {
+    // v8.30: ครอบทุกช่องด้วย "..." + เบิ้ล " ภายใน (ชื่อ/หมายเหตุที่มี , " หรือขึ้นบรรทัดใหม่ไม่ทำให้คอลัมน์เลื่อน)
+    // เบอร์โทรเขียนเป็น ="0812..." ให้ Excel เก็บเลข 0 นำหน้าไว้ · มี BOM นำหน้าให้ภาษาไทยแสดงถูก
+    const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const qPhone = (v: unknown) => {
+      const t = String(v ?? "").trim();
+      return t ? q(`="${t.replace(/"/g, "")}"`) : q("");
+    };
     const headers = ["ชื่อลูกค้า", "เบอร์โทร", "งบประมาณ", "แหล่งที่มา", "สถานะ", "AI Score", "หมายเหตุ"];
     const rows = leads.map((l) =>
-      [l.customer_name, l.phone, l.budget, l.source, l.status, l.ai_score ?? "", (l.notes ?? "").replace(/,/g, " ")].join(",")
+      [q(l.customer_name), qPhone(l.phone), q(l.budget), q(l.source), q(l.status), q(l.ai_score ?? ""), q(l.notes ?? "")].join(",")
     );
-    const csv = [headers.join(","), ...rows].join("\n");
+    const csv = [headers.map(q).join(","), ...rows].join("\r\n");
     const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

@@ -1,4 +1,5 @@
 import { requireLogin } from "@/lib/require-login";
+import { verifyAuth } from "@/lib/api-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { TaskCreateInput, TaskUpdateInput } from "@/lib/task-types";
@@ -39,8 +40,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const denied = await requireLogin(req);
-  if (denied) return denied;
+  // ผู้สร้างมาจาก token เสมอ (created_by เป็น uuid ของ auth.users)
+  const { user, error: authError } = await verifyAuth(req);
+  if (authError || !user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
   try {
     const body: TaskCreateInput = await req.json();
 
@@ -57,6 +59,7 @@ export async function POST(req: NextRequest) {
           department: body.department,
           category: body.category,
           command_type: body.command_type || "feature",
+          created_by: user.id,
           status: "pending",
           progress_pct: 0,
         },

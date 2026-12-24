@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sendPush } from "@/lib/push-notify";
+import { requireLogin } from "@/lib/require-login";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,8 @@ export const runtime = "nodejs";
  * ทุกช่องทางเป็น best-effort: ไม่มี config ก็ข้ามเงียบ ไม่ทำให้ flow ล้ม
  */
 export async function POST(req: NextRequest) {
+  const denied = await requireLogin(req);
+  if (denied) return denied;
   let p: { title: string; body: string; url?: string };
   try {
     p = await req.json();

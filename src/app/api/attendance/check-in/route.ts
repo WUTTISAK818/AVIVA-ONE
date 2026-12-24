@@ -1,6 +1,13 @@
+import { NextRequest } from 'next/server';
 import { recordCheckIn } from '@/lib/attendance-service';
+import { verifyAuth } from '@/lib/api-auth';
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  // ลงเวลาแทนพนักงานได้เฉพาะผู้จัดการขึ้นไป
+  const { error: authError } = await verifyAuth(request, ['manager']);
+  if (authError) {
+    return Response.json({ error: authError }, { status: 403 });
+  }
   try {
     const { employee_id, device_id } = await request.json();
 

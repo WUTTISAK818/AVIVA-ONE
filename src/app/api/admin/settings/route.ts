@@ -28,7 +28,9 @@ export async function POST(req: NextRequest) {
   const db = serverDb(token);
   const { data: dbUser } = await db
     .from("users").select("role, full_name").eq("id", user.id).single();
-  if (!MANAGER_ROLES.includes(dbUser?.role ?? "")) {
+  // เทียบ role แบบตัวพิมพ์เล็ก+ตัดช่องว่าง (ใน DB มีทั้ง "CEO"/"ceo")
+  const roleNorm = String(dbUser?.role ?? "").toLowerCase().trim();
+  if (!(MANAGER_ROLES as readonly string[]).includes(roleNorm)) {
     return NextResponse.json({ error: "เฉพาะผู้บริหารเท่านั้น" }, { status: 403 });
   }
 

@@ -5,6 +5,7 @@ import { Calendar, Users, Clock, TrendingUp, AlertTriangle } from 'lucide-react'
 import SectionHeader from '@/components/SectionHeader';
 import GlassCard from '@/components/GlassCard';
 import type { AttendanceRecord, LateAlert } from '@/lib/types/attendance';
+import { authFetch } from '@/lib/auth-fetch';
 
 interface AttendanceStat {
   label: string;
@@ -33,7 +34,7 @@ export default function AttendancePage() {
   const fetchDailyAttendance = async () => {
     setLoading(true);
     try {
-      const response = await fetch(`/api/attendance/daily-report?date=${selectedDate}`);
+      const response = await authFetch(`/api/attendance/daily-report?date=${selectedDate}`);
       const data = await response.json();
 
       if (data.success) {

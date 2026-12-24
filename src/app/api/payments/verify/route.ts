@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { BANK, CUSTOMER_ADVANCE, KNOWN_ACCOUNT_CODES } from "@/lib/gl-accounts";
 import { nextJvNumber } from "@/lib/jv";
 import { PAYMENT_RECEIPT_WORKFLOW, isPaymentChecker } from "@/lib/payment-receipt";
+import { thaiDateStr } from "@/lib/thai-date";
 
 // v8.29 — ผู้ตรวจเงินเข้า (CEO) ยืนยัน/ตีกลับ งวดลูกค้าที่ฝ่ายขายแจ้งรับเงิน
 // ทำที่ server เพราะ: (1) DB trigger ยอมให้เปลี่ยนเป็น paid ได้เฉพาะ service_role
@@ -17,8 +18,9 @@ type Inst = {
   transfer_ref: string | null; transfer_date: string | null; reported_by: string | null; reported_by_user_id: string | null;
 };
 
+// วันนี้ตามเวลาไทย — ใช้ thaiDateStr (timeZone ตรง ๆ) ปลอดภัยไม่ว่าเซิร์ฟเวอร์ตั้งโซนเวลาใด
 function todayBangkok(): string {
-  return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+  return thaiDateStr();
 }
 
 export async function POST(req: NextRequest) {
@@ -89,6 +91,12 @@ export async function POST(req: NextRequest) {
   // ── ยืนยันรับเงิน ──
   const amt = Number(inst.amount) || 0;
   if (!(amt > 0)) return NextResponse.json({ error: "งวดนี้ยอดเป็น 0 — ตีกลับให้ฝ่ายขายแก้ยอดก่อน" }, { status: 400 });
+  // ยอดที่แจ้งรับเงิน (approval_logs.amount) ต้องตรงกับยอดงวด — กันแก้ยอดงวดหลังแจ้ง หรือแจ้งยอดไม่ตรงสลิป (เทียบระดับสตางค์)
+  if (log.amount !== null && log.amount !== undefined && Math.round(Number(log.amount) * 100) !== Math.round(amt * 100))
+    return NextResponse.json({ error: `ยอดที่แจ้งรับเงิน (฿${Number(log.amount).toLocaleString("th-TH")}) ไม่ตรงกับยอดงวด (฿${amt.toLocaleString("th-TH")}) — ตีกลับให้ฝ่ายขายแก้ให้ตรงก่อน` }, { status: 400 });
+  // วันที่โอนต้องไม่อยู่ในอนาคต (เวลาไทย)
+  if (inst.transfer_date && inst.transfer_date.slice(0, 10) > todayBangkok())
+    return NextResponse.json({ error: "วันที่โอนอยู่ในอนาคต — ตรวจสลิปและแก้วันที่โอนก่อนยืนยัน" }, { status: 400 });
   const paidDate = inst.transfer_date ?? todayBangkok(); // วันที่ลูกค้าโอนจริง ไม่ใช่วันที่กดปุ่ม
   const { data: claimed } = await db.from("customer_installments")
     .update({ status: "paid", paid_date: paidDate, paid_by: inst.reported_by, verified_by: checker, verified_at: now })

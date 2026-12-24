@@ -1,7 +1,17 @@
 import { requireLogin } from "@/lib/require-login";
+import { verifyAuth } from "@/lib/api-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { TaskUpdateInput } from "@/lib/task-types";
+
+// ฟิลด์ที่ PATCH แก้ได้ — ห้าม approved_date/created_by/id ฯลฯ
+const PATCH_FIELDS = [
+  "title", "description", "assigned_to", "priority", "due_date",
+  "progress_pct", "expected_complete_date", "started_date", "completed_date",
+  "developer_notes", "manager_notes", "related_commits", "related_pr_url",
+  "deploy_version", "deployed_date", "estimated_hours", "department", "category",
+] as const;
+// สถานะที่ผู้ทำงานตั้งเองได้ — อนุมัติ/ปฏิเสธ ต้องผ่าน PUT (ผู้จัดการ) เท่านั้น
+const PATCH_STATUSES = ["pending", "in_progress", "completed"];
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || "",
@@ -39,12 +49,23 @@ export async function PATCH(
   if (denied) return denied;
   try {
     const { id } = await params;
-    const body: TaskUpdateInput = await req.json();
+    const body = (await req.json()) as Record<string, unknown>;
+
+    const updates: Record<string, unknown> = {};
+    for (const key of PATCH_FIELDS) {
+      if (key in body) updates[key] = body[key];
+    }
+    if ("status" in body) {
+      if (typeof body.status !== "string" || !PATCH_STATUSES.includes(body.status)) {
+        return NextResponse.json({ success: false, error: "สถานะนี้ต้องให้ผู้จัดการอนุมัติ" }, { status: 403 });
+      }
+      updates.status = body.status;
+    }
 
     const { data, error } = await supabase
       .from("tasks_features")
       .update({
-        ...body,
+        ...updates,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
@@ -64,8 +85,9 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const denied = await requireLogin(req);
-  if (denied) return denied;
+  // อนุมัติ/ปฏิเสธ เฉพาะผู้จัดการขึ้นไป
+  const { error: authError } = await verifyAuth(req, ["manager"]);
+  if (authError) return NextResponse.json({ success: false, error: authError }, { status: 403 });
   try {
     const { id } = await params;
     const body = await req.json();

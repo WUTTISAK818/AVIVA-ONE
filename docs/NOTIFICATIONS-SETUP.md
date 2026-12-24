@@ -59,7 +59,7 @@ Vercel Cron ถูกตั้งไว้แล้วใน `vercel.json` (`0 1
 ## 4) ทดสอบ
 
 - **Web Push:** ตั้งค่า → "การแจ้งเตือนบนอุปกรณ์" → เปิด (iPhone ต้อง Add to Home Screen ก่อน)
-- **Cron:** `curl "https://aviva-private.vercel.app/api/cron/sla-reminder?secret=<CRON_SECRET>"`
+- **Cron:** `curl -H "Authorization: Bearer <CRON_SECRET>" "https://aviva-private.vercel.app/api/cron/sla-reminder"` (ไม่รับ `?secret=` แล้ว)
 - **กล่องงาน:** ส่งงวดงานตรวจ → เห็นงานเด้งใน /inbox ของผู้จัดการ → อนุมัติ → เด้งต่อให้ฝ่ายการเงิน
 
 ---

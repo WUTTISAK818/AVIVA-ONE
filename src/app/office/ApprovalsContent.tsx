@@ -39,8 +39,9 @@ import { generateDocNumber } from "@/lib/doc-numbers";
 import { uploadPhotos } from "@/lib/upload-photos";
 import MultiPhotoInput from "@/components/MultiPhotoInput";
 import { createLeaveRequest } from "@/lib/work-actions";
-import { resolveApprovalQueue, closeWorkQueue } from "@/lib/workflow-events";
-import { finalizeSale } from "@/lib/sales-finalize";
+import { resolveApprovalQueue, closeWorkQueue, logWorkflowEvent } from "@/lib/workflow-events";
+import { countOpenDefects } from "@/lib/defects";
+import { finalizeSale, checkSaleReady } from "@/lib/sales-finalize";
 import { executeMergeRequest, LEAD_MERGE_WORKFLOW } from "@/lib/lead-merge";
 import { broadcastCelebration } from "@/lib/celebrate";
 import { SLA_DAYS, calcSlaDueAt, APPR_LABEL, APPR_DEPT, summarizeApproval } from "@/lib/approval-matrix";
@@ -101,11 +102,44 @@ export default function ApprovalsContent() {
       return;
     }
 
+    // v8.30: ปิดการขายต้องมีราคาตามสัญญา + วันโอนจริง — ตรวจก่อนบันทึกผลอนุมัติ
+    if (log?.workflow_type === "Contract_Approval" && log.source_record_id) {
+      const ready = await checkSaleReady(log.source_record_id);
+      if (!ready.ok) {
+        setSaving(false);
+        setToast({ msg: `ยังอนุมัติปิดการขายไม่ได้: ${ready.reason}`, type: "error" });
+        return;
+      }
+    }
+
     // Maker-checker: block approving your own submission
     if (log && user?.full_name && log.source_doc_index.includes(`โดย ${user.full_name}`)) {
       setSaving(false);
       setToast({ msg: "ไม่สามารถอนุมัติรายการที่ท่านเป็นผู้ส่งได้ (Maker-Checker)", type: "error" });
       return;
+    }
+
+    // v8.30: ด่าน Defect ก่อนอนุมัติงวดผู้รับเหมา (ตรรกะเดียวกับหน้า /approvals) — เดิมแท็บนี้ไม่มีด่าน
+    // ตรวจไม่ได้ = บล็อกไว้ก่อน ไม่ปล่อยผ่าน
+    if (log?.workflow_type === "Installment_Review" && log.source_record_id) {
+      const { data: instRow, error: instErr } = await supabase
+        .from("contractor_installments")
+        .select("house_id")
+        .eq("id", log.source_record_id)
+        .maybeSingle();
+      const gate = instErr || !instRow?.house_id
+        ? { count: 0, error: true }
+        : await countOpenDefects(supabase, instRow.house_id as string);
+      if (gate.error) {
+        setSaving(false);
+        setToast({ msg: "ตรวจสอบรายการ Defect ของบ้านหลังนี้ไม่สำเร็จ — ยังอนุมัติไม่ได้ กรุณาลองใหม่", type: "error" });
+        return;
+      }
+      if (gate.count > 0) {
+        setSaving(false);
+        setToast({ msg: `ไม่สามารถอนุมัติ — บ้านหลังนี้มี Defect ที่ยังเปิดอยู่ ${gate.count} รายการ ต้องปิดให้ครบก่อน`, type: "error" });
+        return;
+      }
     }
 
     // 2-level enforcement: manager (non-admin) with amount > 50,000 must escalate
@@ -141,8 +175,23 @@ export default function ApprovalsContent() {
       else if (log.workflow_type === "Leave_Request") await supabase.from("leave_requests").update({ status: "approved", approved_by: user?.full_name ?? user?.email, approved_by_role: user?.role, approved_at: new Date().toISOString() }).eq("id", log.source_record_id);
       else if (log.workflow_type === "Contract_Approval") {
         // Group C: อนุมัติแล้วจึงปิดการขายจริง (รับรู้รายได้ + บ้าน sold + lead=Closed Deal)
-        const fin = await finalizeSale(log.source_record_id, user?.full_name ?? user?.email ?? "ผู้จัดการ");
-        broadcastCelebration({ event: "transfer", customerName: fin.customerName, plotNumber: fin.plot, amount: fin.amount, salesPerson: user?.full_name ?? user?.email, byUserId: user?.id });
+        const byName = user?.full_name ?? user?.email ?? "ผู้จัดการ";
+        const fin = await finalizeSale(log.source_record_id, byName);
+        if (!fin.ok) alert(`บันทึกอนุมัติแล้ว แต่ปิดการขายไม่สำเร็จ: ${fin.reason ?? "ไม่ทราบสาเหตุ"}`);
+        // v8.30: ปิดคิวงานฝ่ายขาย + บันทึก timeline เหมือนหน้า /approvals
+        await closeWorkQueue(log.source_record_id, "sales_ai", byName);
+        await logWorkflowEvent({
+          workflowType: "Contract_Approval",
+          sourceRecordId: log.source_record_id,
+          docIndex: log.source_doc_index,
+          eventType: "approved",
+          stageFrom: "pending",
+          stageTo: "approved",
+          actorName: byName,
+          actorRole: user?.isAdmin ? "admin" : "sales_ai",
+          amount: fin.amount ?? log.amount ?? null,
+        });
+        if (fin.ok) broadcastCelebration({ event: "transfer", customerName: fin.customerName, plotNumber: fin.plot, amount: fin.amount, salesPerson: user?.full_name ?? user?.email, byUserId: user?.id });
       }
       else if (log.workflow_type === LEAD_MERGE_WORKFLOW) {
         // v8.11: อนุมัติคำขอรวมลูกค้าซ้ำ -> รวมจริง (ตรรกะเดียวกับหน้า /approvals)

@@ -7,6 +7,7 @@
 
 import { createClient } from '@supabase/supabase-js'
 import { buildNotificationMessage } from '@/lib/contractor-notification'
+import { requireLogin } from '@/lib/require-login'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +21,8 @@ function getServiceClient() {
 }
 
 export async function POST(request: Request) {
+  const denied = await requireLogin(request)
+  if (denied) return denied
   try {
     const supabase = getServiceClient()
     const body = await request.json()

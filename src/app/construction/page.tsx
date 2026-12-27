@@ -35,6 +35,7 @@ import { attachDocumentToEntity } from "@/lib/doc-attach";
 import { MATERIAL_CATEGORIES, DEFAULT_MATERIAL_CATEGORY } from "@/lib/material-categories";
 import MultiPhotoInput from "@/components/MultiPhotoInput";
 import { thaiDateStr } from "@/lib/thai-date";
+import { countOpenDefects } from "@/lib/defects";
 
 const PROJECT_ID = "aaaaaaaa-0000-0000-0000-000000000001";
 
@@ -294,8 +295,18 @@ function houseLabel(h: House): string {
 
 // สถานะการก่อสร้างจริง — อิง construction_status + progress + delayed_days (ไม่ใช่ sales status)
 type ConsState = "complete" | "building" | "delayed" | "not_started";
+// v8.30: วันล่าช้าที่ "คำนวณ" จากกำหนดเสร็จ (planned_completion_date → สำรอง contract_end_date) เทียบวันนี้ตามเวลาไทย
+// ใช้แสดงผล/จัดสถานะเท่านั้น ไม่เขียนกลับฐานข้อมูล · ค่า delayed_days ที่กรอกเองยังคงอยู่ตามเดิม
+function computedDelayDays(h: House, today: string = thaiDateStr()): number {
+  if (h.construction_status === "completed" || (h.progress ?? 0) >= 100) return 0;
+  const due = (h.planned_completion_date || h.contract_end_date || "").slice(0, 10);
+  if (!due) return 0;
+  const diff = Math.floor((Date.parse(today) - Date.parse(due)) / 86_400_000);
+  return Number.isFinite(diff) && diff > 0 ? diff : 0;
+}
+
 function consState(h: House): ConsState {
-  if ((h.delayed_days ?? 0) > 0) return "delayed";
+  if ((h.delayed_days ?? 0) > 0 || computedDelayDays(h) > 0) return "delayed";
   if (h.construction_status === "completed" || (h.progress ?? 0) >= 100) return "complete";
   if (h.construction_status === "in_progress" || (h.progress ?? 0) > 0) return "building";
   return "not_started";
@@ -308,6 +319,60 @@ const filterBoxes: { key: FilterStatus; label: string; border: string; numColor:
   { key: "delayed",     label: "ล่าช้า",          border: "border-red-400/30",      numColor: "text-red-400"      },
   { key: "not_started", label: "ยังไม่เริ่ม",    border: "border-gray-400/30",     numColor: "text-gray-400"     },
 ];
+
+// v8.30: ตัวช่วย "แบ่งงวดจากราคาจ้าง" — แอดมินกรอกราคาจ้างรวม + % ต่องวด ดูยอดก่อน แล้วเขียนเฉพาะ amount ของงวดที่ยัง pending
+function InstallmentSplitPanel({ installments, onApply }: {
+  installments: Installment[];
+  onApply: (rows: { id: string; amount: number }[]) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [total, setTotal] = useState("");
+  const [pcts, setPcts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const pending = installments.filter(i => i.status === "pending");
+  if (pending.length === 0) return null;
+  const totalNum = Number(total) || 0;
+  const pctSum = pending.reduce((s, i) => s + (Number(pcts[i.id]) || 0), 0);
+  const preview = pending.map(i => ({ id: i.id, name: i.name, amount: Math.round(totalNum * (Number(pcts[i.id]) || 0) / 100) }));
+  const previewSum = preview.reduce((s, r) => s + r.amount, 0);
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} className="w-full text-[11px] text-aviva-gold border border-dashed border-aviva-gold/30 rounded-xl py-2">
+        แบ่งงวดจากราคาจ้าง ({pending.length} งวดที่ยังไม่ส่งตรวจ)
+      </button>
+    );
+  }
+  return (
+    <GlassCard className="p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-bold text-aviva-text">แบ่งงวดจากราคาจ้าง</p>
+        <button onClick={() => setOpen(false)} aria-label="ปิด" className="text-aviva-secondary"><X size={13} /></button>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] text-aviva-secondary">ราคาจ้างรวม (บาท)</span>
+        <input type="number" min="0" value={total} onChange={e => setTotal(e.target.value)} className="flex-1 bg-aviva-bg border border-aviva-gold/20 rounded-lg px-2 py-1 text-xs text-aviva-text outline-none" />
+      </div>
+      {preview.map(r => (
+        <div key={r.id} className="flex items-center gap-2 text-[11px]">
+          <span className="flex-1 truncate text-aviva-secondary">{r.name}</span>
+          <input type="number" min="0" max="100" placeholder="%" value={pcts[r.id] ?? ""} onChange={e => setPcts(p => ({ ...p, [r.id]: e.target.value }))} className="w-16 bg-aviva-bg border border-aviva-gold/20 rounded-lg px-2 py-0.5 text-xs text-aviva-text outline-none" />
+          <span className="w-24 text-right text-aviva-text">฿{r.amount.toLocaleString("th-TH")}</span>
+        </div>
+      ))}
+      <div className={clsx("flex justify-between text-[11px] font-semibold", Math.abs(pctSum - 100) > 0.01 ? "text-orange-400" : "text-green-400")}>
+        <span>รวม {pctSum.toLocaleString("th-TH")}%</span>
+        <span>฿{previewSum.toLocaleString("th-TH")}</span>
+      </div>
+      <p className="text-[10px] text-aviva-secondary/70">เขียนเฉพาะมูลค่างวดที่ยังไม่ส่งตรวจ (pending) · งวดที่ส่งตรวจ/อนุมัติแล้วไม่ถูกแก้</p>
+      <button
+        disabled={busy || totalNum <= 0 || preview.every(r => r.amount <= 0)}
+        onClick={async () => { setBusy(true); await onApply(preview.filter(r => r.amount > 0).map(r => ({ id: r.id, amount: r.amount }))); setBusy(false); setOpen(false); }}
+        className="w-full bg-aviva-gold text-aviva-bg font-bold py-2 rounded-xl text-xs disabled:opacity-50">
+        {busy ? "กำลังบันทึก..." : "บันทึกมูลค่างวด"}
+      </button>
+    </GlassCard>
+  );
+}
 
 function InspectionPanel({
   inst, inspections, instTemplates, instWorkItems,
@@ -690,17 +755,28 @@ export default function ConstructionPage() {
         setToast({ msg: "ต้องตรวจทุกรายการเป็น ดี หรือ พอใช้ ก่อนส่งตรวจสอบ (ยังมีรายการไม่ผ่าน/ยังไม่ตรวจ)", type: "error" });
         setConfirmInst(null); return;
       }
-      if (instHouse) {
-        const openDefs = defects.filter(d => d.house_id === instHouse.id && (d.status === "Open" || d.status === "In Progress"));
-        if (openDefs.length > 0) {
-          setToast({ msg: `มี Defect ที่ยังไม่แก้ไข ${openDefs.length} รายการ — ต้องแก้ไขให้ครบ (Resolved) ก่อนส่งตรวจสอบ`, type: "error" });
-          setConfirmInst(null); return;
-        }
+      // v8.30: งวดมูลค่า 0 บาทห้ามส่งตรวจ (แถวงวดสร้างอัตโนมัติด้วย amount 0)
+      if (!(Number(inst.amount) > 0)) {
+        setToast({ msg: "กรอกมูลค่างวดก่อนส่งตรวจ", type: "error" });
+        setConfirmInst(null); return;
       }
     }
     if (inst.status === "in_review" && !user?.isManager) {
       setToast({ msg: "ต้องรออนุมัติจากผู้จัดการผ่านหน้าระบบอนุมัติ", type: "error" });
       setConfirmInst(null); return;
+    }
+    // v8.30: ด่าน Defect อ่านจากฐานข้อมูลโดยตรง (นับทั้ง Open/In Progress และ open/in_progress ของคิว QC)
+    // เดิมกรองจากรายการ defects ที่โหลดไว้ในหน้า และนับเฉพาะตัวพิมพ์ใหญ่ — defect จากคิว QC หลุดด่าน
+    {
+      const gate = await countOpenDefects(supabase, inst.house_id);
+      if (gate.error) {
+        setToast({ msg: "ตรวจสอบรายการ Defect ไม่สำเร็จ — ยังดำเนินการต่อไม่ได้ กรุณาลองใหม่", type: "error" });
+        setConfirmInst(null); return;
+      }
+      if (gate.count > 0) {
+        setToast({ msg: `มี Defect ที่ยังไม่แก้ไข ${gate.count} รายการ — ต้องแก้ไขให้ครบ (Resolved) ก่อน${inst.status === "pending" ? "ส่งตรวจสอบ" : "อนุมัติงวด"}`, type: "error" });
+        setConfirmInst(null); return;
+      }
     }
     const byName = user?.full_name ?? user?.email ?? "Unknown";
     const updatePayload: Record<string, string | null> = { status: newStatus };
@@ -784,9 +860,33 @@ export default function ConstructionPage() {
     setToast({ msg: "ปฏิเสธงวดงานแล้ว — แจ้งวิศวกรแล้ว", type: "success" });
   };
 
+  // v8.30: บันทึกผลแบ่งงวด — เขียนเฉพาะ amount และเฉพาะแถวที่ยัง pending (เงื่อนไขซ้ำที่ฐานข้อมูล)
+  const applyInstallmentSplit = async (rows: { id: string; amount: number }[]) => {
+    if (!user?.isAdmin) return;
+    let ok = 0;
+    for (const r of rows) {
+      const { data: ch, error } = await supabase.from("contractor_installments").update({ amount: r.amount })
+        .eq("id", r.id).eq("status", "pending").select("id");
+      if (!error && ch && ch.length > 0) {
+        ok++;
+        setInstallments(prev => prev.map(i => i.id === r.id ? { ...i, amount: r.amount } : i));
+      }
+    }
+    setToast({ msg: ok === rows.length ? `บันทึกมูลค่างวดแล้ว ${ok} งวด` : `บันทึกได้ ${ok}/${rows.length} งวด — บางงวดถูกส่งตรวจไปแล้วหรือบันทึกไม่สำเร็จ`, type: ok === rows.length ? "success" : "warning" });
+  };
+
   const approvePO = async (po: PurchaseOrder) => {
     const byName = user?.full_name ?? user?.email ?? "Unknown";
-    await supabase.from("purchase_orders").update({ status: "approved" }).eq("id", po.id);
+    // v8.30: อนุมัติได้เฉพาะใบที่ยัง "รออนุมัติ" — กันกดซ้ำ/อนุมัติพร้อมกันจากอีกหน้า
+    // หน้านี้สร้างใบด้วยสถานะ "pending" ส่วนหน้าสำนักงานใช้ "pending_approval" จึงรับทั้งสองค่า
+    const { data: poChanged, error: poErr } = await supabase.from("purchase_orders").update({ status: "approved" })
+      .eq("id", po.id).in("status", ["pending", "pending_approval"]).select("id");
+    if (poErr) { setToast({ msg: "อนุมัติไม่สำเร็จ: " + poErr.message, type: "error" }); return; }
+    if (!poChanged || poChanged.length === 0) {
+      setToast({ msg: "ใบสั่งซื้อนี้ถูกดำเนินการไปแล้ว", type: "info" });
+      fetchData();
+      return;
+    }
     await supabase.from("approval_logs").update({ action_taken: "Approved", action_timestamp: new Date().toISOString(), approver_email: user?.email })
       .eq("source_record_id", po.id).eq("workflow_type", "Material_Purchase").eq("action_taken", "Pending");
     await closeWorkQueue(po.id, "manager", byName);
@@ -1489,8 +1589,9 @@ export default function ConstructionPage() {
                       : cs === "building" ? "bg-sky-400"
                       : "bg-gray-500";
                     const pct = house.progress ?? 0;
+                    const calcDelay = computedDelayDays(house);
                     return (
-                      <button key={house.id} onClick={() => fetchInstallments(house)} className={clsx("relative rounded-xl border-2 p-2 flex flex-col items-center gap-1 transition-all active:scale-95", isSelected ? "bg-aviva-gold border-aviva-gold" : `bg-aviva-card ${statusBorder}`)}>
+                      <button key={house.id} onClick={() => fetchInstallments(house)} title={calcDelay > 0 ? `ล่าช้า ${calcDelay} วัน (คำนวณจากกำหนดเสร็จ)` : undefined} className={clsx("relative rounded-xl border-2 p-2 flex flex-col items-center gap-1 transition-all active:scale-95", isSelected ? "bg-aviva-gold border-aviva-gold" : `bg-aviva-card ${statusBorder}`)}>
                         {hasCustomer && !isSelected && (
                           <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-aviva-gold border border-aviva-bg" />
                         )}
@@ -1518,7 +1619,16 @@ export default function ConstructionPage() {
             {instHouse && (
               <div ref={instPanelRef} className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <p className="text-sm font-bold text-aviva-text">{houseLabel(instHouse)}</p>
+                  <div>
+                    <p className="text-sm font-bold text-aviva-text">{houseLabel(instHouse)}</p>
+                    {(computedDelayDays(instHouse) > 0 || (instHouse.delayed_days ?? 0) > 0) && (
+                      <p className="text-[11px] text-red-400 mt-0.5">
+                        {computedDelayDays(instHouse) > 0 && <>ล่าช้า {computedDelayDays(instHouse)} วัน (คำนวณจากกำหนดเสร็จ)</>}
+                        {computedDelayDays(instHouse) > 0 && (instHouse.delayed_days ?? 0) > 0 && " · "}
+                        {(instHouse.delayed_days ?? 0) > 0 && <>บันทึกเอง {instHouse.delayed_days} วัน</>}
+                      </p>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <button onClick={() => openDefectModal(instHouse)} aria-label="บัญชีข้อบกพร่อง" className="p-1.5 rounded-xl border border-orange-400/30 text-orange-400 bg-orange-400/5"><Bug size={13} /></button>
                     <button onClick={() => openEditHouse(instHouse)} aria-label="แก้ไข" className="p-1.5 rounded-xl border border-aviva-gold/20 text-aviva-secondary bg-aviva-bg/50"><Pencil size={13} /></button>
@@ -1551,6 +1661,10 @@ export default function ConstructionPage() {
                       <p className="text-[10px] text-aviva-secondary/70 mt-1.5 leading-relaxed line-clamp-2">{houseCustomer.notes}</p>
                     )}
                   </div>
+                )}
+
+                {!loadingInst && user?.isAdmin && (
+                  <InstallmentSplitPanel key={instHouse.id} installments={installments.filter(i => i.house_id === instHouse.id)} onApply={applyInstallmentSplit} />
                 )}
 
                 {loadingInst ? (
@@ -1626,7 +1740,7 @@ export default function ConstructionPage() {
                                 )}
                                 <div className="flex items-center gap-2">
                                   <span className="text-[10px] text-aviva-secondary">มูลค่างวด (บาท)</span>
-                                  <input type="number" defaultValue={inst.amount}
+                                  <input key={`amt-${inst.id}-${inst.amount}`} type="number" defaultValue={inst.amount}
                                     disabled={inst.status === "approved" || inst.status === "paid"}
                                     onBlur={async e => {
                                       if (inst.status === "approved" || inst.status === "paid") return;
@@ -2227,7 +2341,7 @@ export default function ConstructionPage() {
                   <input id="houseeditform-progress" type="number" min="0" max="100" value={houseForm.progress} onChange={e => setHouseForm({ ...houseForm, progress: e.target.value })} className="w-full bg-aviva-bg border border-aviva-gold/20 rounded-xl px-4 py-3 text-sm text-aviva-text outline-none focus:border-aviva-gold/60" />
                 </div>
                 <div>
-                  <label htmlFor="houseeditform-delayed_days" className="text-xs text-aviva-secondary mb-1 block">ล่าช้า (วัน)</label>
+                  <label htmlFor="houseeditform-delayed_days" className="text-xs text-aviva-secondary mb-1 block">ล่าช้า (วัน){editingHouse && computedDelayDays(editingHouse) > 0 && <span className="text-red-400"> · ล่าช้า {computedDelayDays(editingHouse)} วัน (คำนวณจากกำหนดเสร็จ)</span>}</label>
                   <input id="houseeditform-delayed_days" type="number" min="0" value={houseForm.delayed_days} onChange={e => setHouseForm({ ...houseForm, delayed_days: e.target.value })} className="w-full bg-aviva-bg border border-aviva-gold/20 rounded-xl px-4 py-3 text-sm text-aviva-text outline-none focus:border-aviva-gold/60" />
                 </div>
               </div>

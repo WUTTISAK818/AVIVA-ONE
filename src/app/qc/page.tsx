@@ -27,6 +27,7 @@ export default async function QCPage() {
       severity: d.severity ?? 'medium',
       sla_days: d.sla_days ?? null,
       due_date: d.due_date ?? null,
+      assigned_to: d.assigned_to ?? null,
       priority: d.priority ?? null,
       created_at: d.created_at ?? null,
       houseNum: house?.house_number ?? '—',

@@ -1,6 +1,9 @@
 import { getDailyAttendance } from '@/lib/attendance-service';
+import { requireLogin } from '@/lib/require-login';
 
 export async function GET(request: Request) {
+  const denied = await requireLogin(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const date = searchParams.get('date');

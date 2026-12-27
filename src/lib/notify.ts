@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { notifyPush } from "./workflow-events";
+import { authFetch } from "./auth-fetch";
 
 const PROJECT_ID = "aaaaaaaa-0000-0000-0000-000000000001";
 
@@ -193,7 +194,7 @@ export async function notifyMilestone(opts: {
   });
   const url = opts.url ?? (opts.record_id ? `/crm?lead=${opts.record_id}` : "/crm");
   // ส่งออกหลายช่องทาง (web push ฝ่ายขาย+ผู้บริหาร + LINE กลุ่มทีมขาย) — best-effort
-  await fetch("/api/notify/milestone", {
+  await authFetch("/api/notify/milestone", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title: opts.title, body: opts.message, url }),

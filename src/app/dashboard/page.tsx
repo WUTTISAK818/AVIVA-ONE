@@ -223,7 +223,7 @@ export default function DashboardPage() {
         if (error) throw error;
         setKpiItems((data as Record<string, unknown>[]) ?? []);
       } else if (type === "sold") {
-        const { data, error } = await supabase.from("leads").select("customer_name,phone,budget,created_at").eq("project_id", PROJECT_ID).eq("status", "Closed Deal").is("duplicate_of", null);
+        const { data, error } = await supabase.from("leads").select("customer_name,phone,budget,contract_price,transfer_date,plot_number").eq("project_id", PROJECT_ID).eq("status", "Closed Deal").is("duplicate_of", null).order("transfer_date", { ascending: false, nullsFirst: false });
         if (error) throw error;
         setKpiItems((data as Record<string, unknown>[]) ?? []);
       } else if (type === "available") {
@@ -1114,12 +1114,21 @@ export default function DashboardPage() {
                   <div key={i} className="flex items-center justify-between bg-aviva-bg rounded-xl px-4 py-3">
                     <div>
                       <p className="text-xs text-aviva-text font-medium">{String(item.customer_name ?? "—")}</p>
-                      <p className="text-[10px] text-aviva-secondary">{String(item.phone ?? "")}</p>
-                      {item.created_at ? (
-                        <p className="text-[10px] text-blue-400">📅 เยี่ยมชม {new Date(String(item.created_at)).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" })}</p>
-                      ) : null}
+                      <p className="text-[10px] text-aviva-secondary">{item.plot_number ? `แปลง ${String(item.plot_number)} · ` : ""}{String(item.phone ?? "")}</p>
+                      {/* v8.30: แสดงวันโอนจริง (เดิมแสดงวันสร้างใบแต่ติดป้าย "เยี่ยมชม") */}
+                      <p className="text-[10px] text-blue-400">📅 วันโอน {item.transfer_date ? new Date(String(item.transfer_date)).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" }) : "— ยังไม่กรอก"}</p>
                     </div>
-                    <p className="text-sm font-bold text-green-400">฿{(Number(item.budget ?? 0) / 1_000_000).toFixed(1)}M</p>
+                    {(() => {
+                      // v8.30: ราคาตามสัญญาก่อน ถ้าไม่มีจึงใช้งบประมาณ (บางรายบันทึกเป็นหลักล้าน เช่น 4.5 → ×1,000,000)
+                      const cp = Number(item.contract_price ?? 0);
+                      const b = Number(item.budget ?? 0);
+                      const baht = cp > 0 ? cp : (b > 0 && b < 1000 ? b * 1_000_000 : b);
+                      return (
+                        <p className={`text-sm font-bold ${cp > 0 ? "text-green-400" : "text-aviva-secondary"}`} title={cp > 0 ? "ราคาตามสัญญา" : "ยังไม่มีราคาตามสัญญา — แสดงงบประมาณแทน"}>
+                          ฿{(baht / 1_000_000).toFixed(1)}M{cp > 0 ? "" : "*"}
+                        </p>
+                      );
+                    })()}
                   </div>
                 ))
               ) : (

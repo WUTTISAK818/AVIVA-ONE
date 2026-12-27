@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { CheckCircle, XCircle, Clock, User, Calendar, MessageSquare } from "lucide-react";
 import GlassCard from "@/components/GlassCard";
 import { useCurrentUser } from "@/lib/user-context";
+import { authFetch } from "@/lib/auth-fetch";
 
 interface ApprovalHistory {
   id: string;
@@ -48,7 +49,7 @@ export function ApprovalPanel({
 
   const fetchApprovalHistory = async () => {
     try {
-      const res = await fetch(`/api/activity/approve?activity_id=${activity_id}`);
+      const res = await authFetch(`/api/activity/approve?activity_id=${activity_id}`);
       const data = await res.json();
       if (data.success) {
         setHistory(data.data || []);

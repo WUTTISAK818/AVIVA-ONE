@@ -193,8 +193,20 @@ export async function markPayrollAsPaid(payrollId: string, paymentReference: str
       description: `จ่ายเงินเดือน: งวด ${pr.month} (${paymentReference})`,
       ref_number: paymentReference || null,
       lines,
-    });
-    if (jvId) await db.from("payroll_runs").update({ jv_id: jvId }).eq("id", pr.id);
+    }, db); // ฝั่งเซิร์ฟเวอร์ต้องใช้ admin client — client เบราว์เซอร์ไม่มี session ที่นี่
+    if (!jvId) {
+      // ลงบัญชีไม่สำเร็จ → คืนสถานะงวดเป็น approved (เฉพาะแถวที่เราเพิ่งพลิกเป็น paid) ไม่ให้มีงวด "จ่ายแล้ว" ที่ไม่มี JV
+      const { error: rbErr } = await db.from("payroll_runs")
+        .update({ status: "approved", paid_at: null })
+        .eq("id", pr.id).eq("status", "paid");
+      return {
+        ok: false,
+        error: rbErr
+          ? "ลงบัญชี (JV) ไม่สำเร็จ และคืนสถานะงวดไม่สำเร็จ — งวดค้างสถานะ 'จ่ายแล้ว' โดยไม่มีรายการบัญชี กรุณาแจ้งผู้ดูแลระบบ"
+          : "ลงบัญชี (JV) ไม่สำเร็จ — คืนสถานะงวดเป็น 'อนุมัติแล้ว' แล้ว กรุณาลองใหม่",
+      };
+    }
+    await db.from("payroll_runs").update({ jv_id: jvId }).eq("id", pr.id);
     void byUserId;
     return { ok: true, data: pr };
   } catch (err) {

@@ -15,8 +15,9 @@ export async function logAction(
     action,
     description,
     performed_by: performer,
-    performed_by_role: meta?.role ?? (user?.user_metadata?.role as string | undefined) ?? null,
-    performed_by_dept: meta?.department ?? (user?.user_metadata?.department as string | undefined) ?? null,
+    // app_metadata ก่อน (ผู้ใช้แก้เองไม่ได้) แล้วค่อย user_metadata
+    performed_by_role: meta?.role ?? (user?.app_metadata?.role as string | undefined) ?? (user?.user_metadata?.role as string | undefined) ?? null,
+    performed_by_dept: meta?.department ?? (user?.app_metadata?.department as string | undefined) ?? (user?.user_metadata?.department as string | undefined) ?? null,
     record_id: recordId ?? null,
     timestamp: new Date().toISOString(),
   });

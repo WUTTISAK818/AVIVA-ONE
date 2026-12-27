@@ -54,6 +54,21 @@ import dynamic from "next/dynamic";
 import { thaiMonthStr } from "@/lib/thai-date";
 import { Approval, ContractorInstallmentPay, FINANCE_CATEGORIES, FinancialStatementsPanel, PROJECT_ID, ProfitabilityPanel, Transaction, approvalTemplates, clearFormDraft, emptyFinanceForm, formatM, useFormDraft } from "./_shared";
 
+// งวดที่อนุมัติแล้ว + อัตราหัก ณ ที่จ่าย/ประกันผลงานที่ตั้งไว้ในหน้าก่อสร้าง (contractor_installments.wht_rate / retention_rate)
+type ApprovedInst = ContractorInstallmentPay & { wht_rate?: number | null; retention_rate?: number | null };
+
+/** ค่าเริ่มต้นฟอร์มบันทึกจ่ายงวด — ใช้อัตราจากงวด (ถ้ามี) แทนค่า default */
+const emptyPayForm = (inst?: ApprovedInst | null) => ({
+  payment_method: "โอนเงิน",
+  reference_number: "",
+  tax_invoice_no: "", // เลขที่ใบกำกับภาษีของผู้รับเหมา — ต้องมีจึงจะลงทะเบียนภาษีซื้อ
+  entry_date: thaiDateStr(),
+  notes: "",
+  wht_rate: inst?.wht_rate ?? DEFAULT_CONTRACTOR_WHT,
+  retention_rate: inst?.retention_rate ?? DEFAULT_RETENTION,
+  vat_included: false,
+});
+
 export default function FinanceContent() {
   const user = useCurrentUser();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -70,10 +85,11 @@ export default function FinanceContent() {
   const [dateEnd, setDateEnd] = useState(() => thaiDateStr());
   const [finLimit, setFinLimit] = useState(50);
   const [kpiModal, setKpiModal] = useState<"income" | "expense" | "cashflow" | "pending" | null>(null);
-  const [approvedInsts, setApprovedInsts] = useState<ContractorInstallmentPay[]>([]);
+  const [approvedInsts, setApprovedInsts] = useState<ApprovedInst[]>([]);
   const [showPayModal, setShowPayModal] = useState(false);
-  const [payingInst, setPayingInst] = useState<ContractorInstallmentPay | null>(null);
-  const [payForm, setPayForm] = useState({ payment_method: "โอนเงิน", reference_number: "", entry_date: thaiDateStr(), notes: "", wht_rate: DEFAULT_CONTRACTOR_WHT, retention_rate: DEFAULT_RETENTION, vat_included: false });
+  const [payingInst, setPayingInst] = useState<ApprovedInst | null>(null);
+  const [payForm, setPayForm] = useState(() => emptyPayForm());
+  const [vatInvoiceNo, setVatInvoiceNo] = useState(""); // เลขที่ใบกำกับภาษีซื้อ (รายจ่ายที่มี VAT)
   const [finToast, setFinToast] = useState<{ msg: string; type: ToastType } | null>(null);
   useFormDraft("office-draft-finance", form, setForm, showModal);
 
@@ -97,7 +113,7 @@ export default function FinanceContent() {
 
   const fetchApprovedInsts = async () => {
     const { data } = await supabase.from("contractor_installments")
-      .select("id,installment_no,name,amount,status,house_id,contractor_ack_name,labor_cost,material_cost,houses(house_number)")
+      .select("id,installment_no,name,amount,status,house_id,contractor_ack_name,labor_cost,material_cost,wht_rate,retention_rate,houses(house_number)")
       .eq("status", "approved")
       .order("installment_no").limit(300);
     const rows = ((data ?? []) as Record<string, unknown>[]).map(r => ({
@@ -111,12 +127,24 @@ export default function FinanceContent() {
       contractor_ack_name: r.contractor_ack_name as string | null ?? undefined,
       labor_cost: r.labor_cost as number | null ?? undefined,
       material_cost: r.material_cost as number | null ?? undefined,
+      wht_rate: r.wht_rate == null ? null : Number(r.wht_rate),
+      retention_rate: r.retention_rate == null ? null : Number(r.retention_rate),
     }));
     setApprovedInsts(rows);
   };
 
+  // เปิดฟอร์มบันทึกจ่าย — เติมอัตรา WHT/ประกันผลงานจากงวดที่ตั้งไว้ในหน้าก่อสร้าง
+  const openPayInstallment = (inst: ApprovedInst) => {
+    if (!(Number(inst.amount) > 0)) { setFinToast({ msg: "กรอกมูลค่างวดก่อนบันทึกจ่าย", type: "error" }); return; }
+    setPayingInst(inst);
+    setPayForm(emptyPayForm(inst));
+    setShowPayModal(true);
+  };
+
   const handlePayInstallment = async () => {
     if (!payingInst) return;
+    // Guard: งวดมูลค่า 0/ว่าง ห้ามบันทึกจ่าย (JV ยอด 0 + พลิกสถานะเป็นจ่ายแล้วโดยไม่มีเงินออก)
+    if (!(Number(payingInst.amount) > 0)) { setFinToast({ msg: "กรอกมูลค่างวดก่อนบันทึกจ่าย", type: "error" }); return; }
     setSaving(true);
     const paidByName = user?.full_name ?? user?.email ?? "ฝ่ายการเงิน";
     // Idempotency: พลิกสถานะ approved→paid แบบ atomic ก่อน (guard .eq status) — ลง JV ต่อเมื่อพลิกได้จริง
@@ -155,10 +183,27 @@ export default function FinanceContent() {
       ref_number: payForm.reference_number || null,
       lines: payLines,
     });
-    // ลงทะเบียนภาษีซื้อให้ตรงกับใบส่งงวด (เอกสาร = บัญชี) เมื่อมี VAT
-    if (pay.vat > 0) {
+    // ลง JV ไม่สำเร็จ → ย้อนสถานะงวดกลับเป็น approved (เฉพาะแถวที่เราเพิ่งพลิกเป็น paid) ไม่ให้มีงวด "จ่ายแล้ว" ที่ไม่มีบัญชีรองรับ
+    // และข้ามทะเบียนภาษีซื้อ / net_payout / แจ้งเตือน ทั้งหมด
+    if (!jvId) {
+      const { error: rbErr } = await supabase.from("contractor_installments")
+        .update({ status: "approved", paid_by: null, paid_at: null })
+        .eq("id", payingInst.id).eq("status", "paid");
+      setSaving(false);
+      alert(rbErr
+        ? "ลงบัญชี (JV) ไม่สำเร็จ และคืนสถานะงวดไม่สำเร็จ — งวดนี้ค้างสถานะ 'จ่ายแล้ว' โดยไม่มีรายการบัญชี กรุณาแจ้งผู้ดูแลระบบ"
+        : "ลงบัญชี (JV) ไม่สำเร็จ — คืนสถานะงวดเป็น 'อนุมัติแล้ว' (ยังไม่บันทึกจ่าย) กรุณาลองใหม่");
+      fetchApprovedInsts();
+      return;
+    }
+    // ลงทะเบียนภาษีซื้อให้ตรงกับใบกำกับภาษีของผู้รับเหมา (เอกสาร = บัญชี) เมื่อมี VAT
+    // ต้องมีเลขที่ใบกำกับภาษีจริง — ไม่สร้างเลขปลอม (เลขโอน/เลขเช็คไม่ใช่เลขใบกำกับ)
+    const taxInvoiceNo = payForm.tax_invoice_no.trim();
+    let vatSkipped = false;
+    if (pay.vat > 0 && !taxInvoiceNo) vatSkipped = true;
+    if (pay.vat > 0 && taxInvoiceNo) {
       await supabase.from("vat_register").insert({
-        vat_type: "input", invoice_no: payForm.reference_number || `INST-${payingInst.id.slice(0, 8)}`,
+        vat_type: "input", invoice_no: taxInvoiceNo,
         invoice_date: payForm.entry_date, party_name: `งวดงาน ${payingInst.name} — ยูนิต ${unit}`,
         base_amount: pay.base, vat_amount: pay.vat, total_amount: pay.gross,
         period: yymm(new Date(payForm.entry_date)), etax_status: "pending", project_id: PROJECT_ID,
@@ -175,7 +220,10 @@ export default function FinanceContent() {
     setSaving(false);
     setShowPayModal(false);
     setPayingInst(null);
-    setPayForm({ payment_method: "โอนเงิน", reference_number: "", entry_date: thaiDateStr(), notes: "", wht_rate: DEFAULT_CONTRACTOR_WHT, retention_rate: DEFAULT_RETENTION, vat_included: false });
+    setPayForm(emptyPayForm());
+    setFinToast(vatSkipped
+      ? { msg: "บันทึกจ่ายแล้ว — แต่ยังไม่ลงทะเบียนภาษีซื้อ (VAT ซื้อ) เพราะไม่มีเลขที่ใบกำกับภาษี กรุณาบันทึกในแท็บภาษีเมื่อได้รับใบกำกับ", type: "warning" }
+      : { msg: "บันทึกจ่ายงวดเรียบร้อย", type: "success" });
     fetchApprovedInsts();
   };
 
@@ -251,6 +299,7 @@ export default function FinanceContent() {
       setFinToast({ msg: "ส่งขออนุมัติแล้ว — รอผู้จัดการ/ผู้บริหารพิจารณา", type: "success" });
     } else {
       const isIncome = form.transaction_type === "income";
+      let vatSkippedNote = "";
       // คำนวณภาษี (เฉพาะรายจ่าย): VAT ซื้อ 7% + หัก ณ ที่จ่าย
       const wht = whtRate;
       const tax = !isIncome && (form.vat_included || wht > 0) ? calcTax(amt, form.vat_included, wht) : null;
@@ -285,15 +334,19 @@ export default function FinanceContent() {
         lines.push({ account_code: CASH.code, account_name: CASH.name, debit: 0, credit: tax ? tax.net : amt });
         await postJv({ project_id: PROJECT_ID, jv_date: jvDate, description: `[${form.category}] ${form.description}`, lines });
         // บันทึกทะเบียนภาษีซื้ออัตโนมัติ (กัน VAT ตกหล่น — เดิมต้องกรอกซ้ำในแท็บภาษี)
-        if (tax && tax.vat > 0) {
+        // ต้องมีเลขที่ใบกำกับภาษีจริงเท่านั้น — ไม่สร้างเลข "AUTO-…" ปลอม (สรรพากรตรวจย้อนไม่ได้)
+        const invNo = vatInvoiceNo.trim();
+        if (tax && tax.vat > 0 && !invNo) vatSkippedNote = " — ยังไม่ลงทะเบียนภาษีซื้อ เพราะไม่มีเลขที่ใบกำกับภาษี";
+        if (tax && tax.vat > 0 && invNo) {
           await supabase.from("vat_register").insert({
             vat_type: "input",
-            invoice_no: `AUTO-${Date.now().toString().slice(-8)}`,
+            invoice_no: invNo,
             invoice_date: jvDate,
             party_name: (form.description || form.category).slice(0, 80),
             base_amount: tax.base,
             vat_amount: tax.vat,
             total_amount: tax.gross,
+            // งวดภาษี "YYMM" = ปี ค.ศ. 2 หลักท้าย + เดือน (รูปแบบเดียวกับ yymm() ใน lib/jv)
             period: `${jvDate.slice(2, 4)}${jvDate.slice(5, 7)}`,
             etax_status: "pending",
             project_id: PROJECT_ID,
@@ -305,11 +358,14 @@ export default function FinanceContent() {
         ? ` (ฐาน ฿${tax.base.toLocaleString()}${tax.vat > 0 ? `, VAT ฿${tax.vat.toLocaleString()}` : ""}${tax.wht > 0 ? `, หัก ณ ที่จ่าย ฿${tax.wht.toLocaleString()} จ่ายสุทธิ ฿${tax.net.toLocaleString()}` : ""})`
         : "";
       await logAction("finance", "add_transaction", `เพิ่มรายการ ${form.transaction_type} ฿${amt.toLocaleString()} — ${form.description}${taxNote}`, data?.id);
-      setFinToast({ msg: "บันทึกรายการเรียบร้อย", type: "success" });
+      setFinToast(vatSkippedNote
+        ? { msg: `บันทึกรายการเรียบร้อย${vatSkippedNote}`, type: "warning" }
+        : { msg: "บันทึกรายการเรียบร้อย", type: "success" });
     }
     setSaving(false);
     setShowModal(false);
     setForm(emptyFinanceForm);
+    setVatInvoiceNo("");
     setReceiptFiles([]);
     clearFormDraft("office-draft-finance");
     fetchData();
@@ -571,9 +627,9 @@ export default function FinanceContent() {
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400">อนุมัติแล้ว</span>
                 </div>
               </div>
-              <button onClick={() => { setPayingInst(inst); setShowPayModal(true); }}
-                className="w-full py-2 bg-green-500/20 text-green-400 border border-green-500/30 rounded-xl text-xs font-medium">
-                บันทึกจ่าย
+              <button onClick={() => openPayInstallment(inst)} disabled={!(Number(inst.amount) > 0)}
+                className="w-full py-2 bg-green-500/20 text-green-400 border border-green-500/30 rounded-xl text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed">
+                {Number(inst.amount) > 0 ? "บันทึกจ่าย" : "กรอกมูลค่างวดก่อนบันทึกจ่าย"}
               </button>
             </GlassCard>
           ))}
@@ -640,6 +696,14 @@ export default function FinanceContent() {
                   className="w-4 h-4 accent-aviva-gold" />
                 <span className="text-xs text-aviva-secondary">ผู้รับเหมาจด VAT — บวกภาษีซื้อ 7% (ตรงกับใบส่งงวด)</span>
               </label>
+              {payForm.vat_included && (
+                <div>
+                  <label htmlFor="payform-tax_invoice_no" className="text-xs text-aviva-secondary mb-1 block">เลขที่ใบกำกับภาษี (ของผู้รับเหมา)</label>
+                  <input id="payform-tax_invoice_no" type="text" value={payForm.tax_invoice_no} onChange={e => setPayForm({ ...payForm, tax_invoice_no: e.target.value })}
+                    placeholder="ถ้าว่าง จะยังไม่ลงทะเบียนภาษีซื้อ"
+                    className="w-full bg-aviva-bg border border-aviva-gold/20 rounded-xl px-4 py-3 text-sm text-aviva-text placeholder:text-aviva-secondary/40 outline-none focus:border-aviva-gold/60" />
+                </div>
+              )}
               {payingInst && (() => {
                 const pay = calcContractorPay(payingInst.amount, payForm.wht_rate, payForm.retention_rate, payForm.vat_included);
                 return (
@@ -659,7 +723,7 @@ export default function FinanceContent() {
                   className="w-full bg-aviva-bg border border-aviva-gold/20 rounded-xl px-4 py-3 text-sm text-aviva-text placeholder:text-aviva-secondary/40 outline-none focus:border-aviva-gold/60" />
               </div>
             </div>
-            <button onClick={handlePayInstallment} disabled={saving}
+            <button onClick={handlePayInstallment} disabled={saving || !(Number(payingInst.amount) > 0)}
               className="w-full bg-aviva-gold text-aviva-bg font-bold py-3.5 rounded-2xl text-sm disabled:opacity-50">
               {saving ? "กำลังบันทึก..." : "ยืนยันบันทึกจ่าย"}
             </button>
@@ -732,6 +796,11 @@ export default function FinanceContent() {
                       className="accent-aviva-gold w-4 h-4" />
                     <span className="text-xs text-aviva-text">ราคารวม VAT 7% แล้ว (มีใบกำกับภาษี — ขอคืนภาษีซื้อได้)</span>
                   </label>
+                  {form.vat_included && (
+                    <input type="text" aria-label="เลขที่ใบกำกับภาษี" value={vatInvoiceNo} onChange={e => setVatInvoiceNo(e.target.value)}
+                      placeholder="เลขที่ใบกำกับภาษี (ถ้าว่าง จะยังไม่ลงทะเบียนภาษีซื้อ)"
+                      className="w-full bg-aviva-bg border border-aviva-gold/20 rounded-lg px-3 py-2 text-sm text-aviva-text placeholder:text-aviva-secondary/40 outline-none focus:border-aviva-gold/60" />
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-aviva-secondary">หัก ณ ที่จ่าย</span>
                     <select value={form.wht_rate} onChange={e => setForm({ ...form, wht_rate: e.target.value })}

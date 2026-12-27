@@ -18,6 +18,7 @@ export interface DefectRow {
   severity: string | null
   sla_days: number | null
   due_date: string | null
+  assigned_to: string | null
   priority: number | null
   created_at: string | null
   houseNum: string
@@ -190,7 +191,8 @@ export default function QCDefectQueue({ defects }: { defects: DefectRow[] }) {
                 <th className="text-left px-5 py-3 font-medium">บ้าน / โครงการ</th>
                 <th className="text-left px-4 py-3 font-medium">ความรุนแรง</th>
                 <th className="text-left px-4 py-3 font-medium">รายละเอียด</th>
-                <th className="text-left px-4 py-3 font-medium">SLA</th>
+                <th className="text-left px-4 py-3 font-medium">ผู้รับผิดชอบ</th>
+                <th className="text-left px-4 py-3 font-medium">กำหนดเสร็จ / SLA</th>
                 <th className="text-left px-4 py-3 font-medium">สถานะ</th>
                 <th className="text-right px-5 py-3 font-medium">จัดการ</th>
               </tr>
@@ -222,7 +224,17 @@ export default function QCDefectQueue({ defects }: { defects: DefectRow[] }) {
                       <p className="text-slate-300">{d.defect_type}</p>
                       <p className="truncate text-slate-500">{d.defect_detail}</p>
                     </td>
+                    <td className="px-4 py-3.5 text-xs">
+                      {d.assigned_to
+                        ? <span className="text-slate-300">{d.assigned_to}</span>
+                        : <span className="text-amber-400">ยังไม่มอบหมาย</span>}
+                    </td>
                     <td className="px-4 py-3.5">
+                      {d.due_date && (
+                        <p className={`text-xs mb-0.5 ${isOverdue ? 'text-red-400 font-semibold' : 'text-slate-400'}`}>
+                          {new Date(d.due_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })}
+                        </p>
+                      )}
                       <SlaBadge dueDate={d.due_date} status={d.status} />
                     </td>
                     <td className="px-4 py-3.5">
@@ -247,7 +259,7 @@ export default function QCDefectQueue({ defects }: { defects: DefectRow[] }) {
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-slate-600 text-sm">
+                  <td colSpan={7} className="px-5 py-10 text-center text-slate-600 text-sm">
                     ไม่มีรายการตามตัวกรอง
                   </td>
                 </tr>

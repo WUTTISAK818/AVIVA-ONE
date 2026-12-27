@@ -9,8 +9,10 @@ const supabase = createClient(
 export async function POST(req: NextRequest) {
   try {
     // Verify request is from cron job or authorized source
+    // fail-closed: ไม่ตั้ง CRON_SECRET = ปฏิเสธ (กัน "Bearer undefined")
+    const secret = process.env.CRON_SECRET;
     const authHeader = req.headers.get("authorization");
-    if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (!secret || authHeader !== `Bearer ${secret}`) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSetting } from "@/lib/app-config";
+import { requireLogin } from "@/lib/require-login";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,8 +30,10 @@ interface ScanResult {
  * รับ: { imageBase64 (raw base64 ไม่มี prefix), mediaType }  | ต้องแนบ Bearer token ผู้ใช้
  */
 export async function POST(req: NextRequest) {
+  // ตรวจ token จริงกับ Supabase (เดิมเช็กแค่ว่ามี token)
+  const denied = await requireLogin(req);
+  if (denied) return denied;
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!token) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
   let body: { imageBase64?: string; mediaType?: string };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "invalid json" }, { status: 400 }); }

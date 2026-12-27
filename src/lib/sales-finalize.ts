@@ -12,6 +12,8 @@ export interface FinalizeResult {
   amount: number | null;
   /** แปลงนี้รับรู้รายได้ไปแล้ว — ไม่รับรู้ซ้ำ (เปลี่ยนแค่สถานะลูกค้า) */
   alreadyRecognized?: boolean;
+  /** เหตุผลที่ปิดการขายไม่ได้ (เมื่อ ok = false) — แสดงให้ผู้อนุมัติเห็น */
+  reason?: string;
 }
 
 export type RecognizeOutcome = "recognized" | "already_recognized";
@@ -104,9 +106,27 @@ export async function recognizeTransferRevenue(p: {
  * Group C — ปิดการขายจริง (เรียกเมื่อผู้จัดการ "อนุมัติ" Contract_Approval):
  * - บ้าน = sold · รับรู้รายได้ (recognizeTransferRevenue) · lead → Closed Deal
  * - ใช้ "วันโอนจริง" ที่ฝ่ายขายกรอกไว้ — เดิมเขียนทับเป็นวันที่กดอนุมัติเสมอ
- *   (แปลง 30 โอนจริง 29 พ.ย. 67 จะกลายเป็นยอดขาย พ.ย. 69) · ถ้ายังไม่กรอกจึงใช้วันนี้
+ *   (แปลง 30 โอนจริง 29 พ.ย. 67 จะกลายเป็นยอดขาย พ.ย. 69) · v8.30: ถ้ายังไม่กรอก -> ok:false ไม่ใช้วันนี้แทน
  * กันทำซ้ำ: ถ้า lead เป็น Closed Deal อยู่แล้วจะคืนค่าโดยไม่บันทึกซ้ำ
  */
+/**
+ * v8.30: ตรวจก่อนกดอนุมัติปิดการขาย ว่าลูกค้ามีราคาตามสัญญาและวันโอนจริงครบ
+ * (กันกรณีบันทึกอนุมัติไปแล้วแต่ปิดการขายไม่ได้)
+ */
+export async function checkSaleReady(leadId: string): Promise<{ ok: boolean; reason?: string }> {
+  const { data, error } = await supabase
+    .from("leads")
+    .select("contract_price, transfer_date, status")
+    .eq("id", leadId)
+    .maybeSingle();
+  if (error || !data) return { ok: false, reason: "อ่านข้อมูลลูกค้าไม่สำเร็จ — ลองใหม่อีกครั้ง" };
+  const l = data as { contract_price?: number | null; transfer_date?: string | null; status?: string };
+  if (l.status === "Closed Deal") return { ok: true };
+  if (!(Number(l.contract_price ?? 0) > 0)) return { ok: false, reason: "ยังไม่ได้กรอกราคาตามสัญญา — ตีกลับให้ฝ่ายขายกรอกก่อน" };
+  if (!l.transfer_date) return { ok: false, reason: "ยังไม่ได้กรอกวันโอนจริง — ตีกลับให้ฝ่ายขายกรอกก่อน" };
+  return { ok: true };
+}
+
 export async function finalizeSale(leadId: string, byName: string): Promise<FinalizeResult> {
   const { data } = await supabase
     .from("leads")
@@ -118,15 +138,27 @@ export async function finalizeSale(leadId: string, byName: string): Promise<Fina
     contract_price?: number | null; budget?: number | null; status?: string;
     transfer_date?: string | null; contract_signed_date?: string | null;
   } | null;
-  if (!l) return { ok: false, customerName: "", plot: null, amount: null };
+  if (!l) return { ok: false, customerName: "", plot: null, amount: null, reason: "ไม่พบข้อมูลลูกค้า" };
 
   const customerName = l.customer_name ?? "";
   const plot = l.plot_number ?? null;
-  const amount = l.contract_price ?? l.budget ?? null;
-  if (l.status === "Closed Deal") return { ok: true, customerName, plot, amount };
+  if (l.status === "Closed Deal") return { ok: true, customerName, plot, amount: l.contract_price ?? l.budget ?? null };
+
+  // v8.30 (กรรมการตรวจ): รับรู้รายได้ต้องใช้ "ราคาตามสัญญา" และ "วันโอนจริง" เท่านั้น
+  // - ห้าม fallback ไป budget (ลูกค้าหลายรายบันทึกงบเป็นหลักล้าน เช่น 4.5 → รายได้ ฿4.50)
+  // - ห้ามใส่วันนี้แทนวันโอน (ยอดขายจะไปลงผิดเดือน)
+  // ข้อมูลไม่ครบ → ไม่แตะบ้าน/รายได้/สถานะลูกค้า และคืนเหตุผลให้ผู้อนุมัติ
+  const contractPrice = l.contract_price != null ? Number(l.contract_price) : 0;
+  if (!(contractPrice > 0)) {
+    return { ok: false, customerName, plot, amount: null, reason: "ยังไม่ได้กรอกราคาตามสัญญา — ให้ฝ่ายขายกรอกก่อนแล้วส่งอนุมัติใหม่" };
+  }
+  if (!l.transfer_date) {
+    return { ok: false, customerName, plot, amount: contractPrice, reason: "ยังไม่ได้กรอกวันโอนจริง — ให้ฝ่ายขายกรอกก่อนแล้วส่งอนุมัติใหม่" };
+  }
+  const amount = contractPrice;
 
   const today = thaiDateStr();
-  const transferDate = l.transfer_date || today;
+  const transferDate = l.transfer_date;
   const contractDate = l.contract_signed_date || transferDate;
 
   if (plot) await supabase.from("houses").update({

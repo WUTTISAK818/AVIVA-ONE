@@ -17,8 +17,8 @@ function authorized(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET
   if (!secret) return false
   const header = req.headers.get('authorization') ?? ''
-  if (header === `Bearer ${secret}`) return true
-  return req.nextUrl.searchParams.get('secret') === secret
+  // ไม่รับ ?secret= ใน URL (หลุดไปกับ log ได้) — ใช้ header เท่านั้น
+  return header === `Bearer ${secret}`
 }
 
 interface House {
